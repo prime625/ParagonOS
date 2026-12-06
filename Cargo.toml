@@ -1,0 +1,18 @@
+[package]
+name = "paragonos"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[profile.dev]
+panic = "abort"
+opt-level = 1
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = false
+
+[dependencies]
