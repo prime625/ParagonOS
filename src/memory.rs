@@ -1,6 +1,5 @@
 //! Early AArch64 memory support for QEMU virt.
-//! Fixed identity map: UART 0x09000000..0x091FFFFF as Device-nGnRnE;
-//! RAM 0x40000000..0x5FFFFFFF as Normal cacheable memory.
+//! Fixed identity map: UART as Device-nGnRnE; RAM as Normal cacheable memory.
 //! This is not yet a general-purpose virtual memory subsystem.
 
 use core::ptr::{addr_of_mut, write_volatile};
@@ -33,9 +32,7 @@ pub fn allocate_frame() -> Option<usize> {
     loop {
         let current = NEXT_FRAME.load(Ordering::SeqCst);
         let next = current.checked_add(FRAME_SIZE)?;
-        if next > end {
-            return None;
-        }
+        if next > end { return None; }
         if NEXT_FRAME.compare_exchange_weak(
             current, next, Ordering::SeqCst, Ordering::Relaxed
         ).is_ok() {
@@ -52,23 +49,17 @@ fn table_descriptor(address: usize) -> u64 {
 #[inline]
 fn normal_block_descriptor(address: usize) -> u64 {
     (address as u64 & 0x0000_FFFF_FFE0_0000)
-        | 0b01                 // valid block
-        | (0b11 << 8)          // inner-shareable
-        | (1 << 10)            // access flag
-        | (1 << 54)            // UXN
+        | 0b01 | (0b11 << 8) | (1 << 10) | (1 << 54)
+        // AttrIdx=0: MAIR configures this as Normal WB memory.
 }
 
 #[inline]
 fn device_block_descriptor(address: usize) -> u64 {
     (address as u64 & 0x0000_FFFF_FFE0_0000)
-        | 0b01                 // valid block
-        | (1 << 2)             // AttrIdx 1: Device-nGnRnE
-        | (0b10 << 8)          // outer-shareable
-        | (1 << 10)            // access flag
-        | (1 << 54)            // UXN
+        | 0b01 | (1 << 2) | (0b10 << 8) | (1 << 10) | (1 << 54)
+        // AttrIdx=1: MAIR configures this as Device-nGnRnE memory.
 }
 
-/// Create a fixed identity map for the QEMU virt memory layout.
 pub unsafe fn init_identity_map() {
     let l0 = addr_of_mut!(L0_TABLE.0) as *mut u64;
     let l1 = addr_of_mut!(L1_TABLE.0) as *mut u64;
@@ -79,7 +70,7 @@ pub unsafe fn init_identity_map() {
     write_volatile(l1, table_descriptor(l2_low as usize));
     write_volatile(l1.add(1), table_descriptor(l2_ram as usize));
 
-    // UART's 2 MiB block: 0x09000000 / 0x200000 = index 72.
+    // UART's 2 MiB block: index 72 in the first GiB.
     let uart_index = 0x0900_0000usize / BLOCK_SIZE;
     write_volatile(
         l2_low.add(uart_index),
@@ -97,8 +88,12 @@ pub unsafe fn init_identity_map() {
 /// 4 KiB granule support, and a CPU with 40-bit physical address support.
 pub unsafe fn enable_mmu_el1() {
     let root = addr_of_mut!(L0_TABLE.0) as u64;
-    // AttrIdx 0 = Normal WB (0xFF); AttrIdx 1 = Device-nGnRnE (0x00).
-    let mair: u64 = 0xFF00;
+
+    // AttrIdx 0 (bits 7:0) = 0xFF: Normal WB.
+    // AttrIdx 1 (bits 15:8) = 0x00: Device-nGnRnE.
+    // Corrected: the original 0xFF00 reversed these attributes.
+    let mair: u64 = 0x00FF;
+
     // T0SZ=25 (39-bit VA), WBWA walks, inner-shareable, TG0=4 KiB, IPS=40-bit.
     let tcr: u64 = 25
         | (0b01 << 8)
