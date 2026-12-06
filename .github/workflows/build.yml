@@ -57,7 +57,8 @@ jobs:
           fi
 
           cat build-output/boot.log
-          grep -q "PARAGONOS KERNEL INITIALIZED" build-output/boot.log
+          grep -Fq "[ OK ] MMU enabled at EL1" build-output/boot.log
+          grep -Fq "PARAGONOS KERNEL INITIALIZED" build-output/boot.log
 
       - name: Stage build outputs
         run: |
@@ -67,7 +68,7 @@ jobs:
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-0.0.2
+          name: paragonos-0.0.3
           path: build-output/
           if-no-files-found: error
           retention-days: 14
