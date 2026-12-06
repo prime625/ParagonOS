@@ -50,7 +50,7 @@ jobs:
           qemu_status=$?
           set -e
 
-          # QEMU is expected to keep running; timeout (124) is therefore normal.
+          # QEMU is expected to keep running; timeout (124) is normal.
           if [ "$qemu_status" -ne 0 ] && [ "$qemu_status" -ne 124 ]; then
             cat build-output/boot.log
             exit "$qemu_status"
@@ -67,7 +67,7 @@ jobs:
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-0.0.1
+          name: paragonos-0.0.2
           path: build-output/
           if-no-files-found: error
           retention-days: 14
