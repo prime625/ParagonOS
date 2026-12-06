@@ -2,13 +2,13 @@ ENTRY(_start)
 
 SECTIONS
 {
-    /* QEMU 'virt' RAM begins at 0x40000000.
-       Keep the kernel at the conventional 0x40080000 load address. */
+    /* QEMU virt RAM starts at 0x40000000. Kernel load address: 0x40080000. */
     . = 0x40080000;
 
     .text : ALIGN(4096)
     {
         KEEP(*(.text.boot))
+        KEEP(*(.text.vectors))
         *(.text .text.*)
     }
 
@@ -25,12 +25,13 @@ SECTIONS
     .bss (NOLOAD) : ALIGN(4096)
     {
         __bss_start = .;
+        *(.bss.stack)
         *(.bss .bss.*)
         *(COMMON)
         __bss_end = .;
     }
 
-    . = ALIGN(16);
+    . = ALIGN(4096);
     __kernel_end = .;
 
     /DISCARD/ :
