@@ -1,0 +1,73 @@
+name: ParagonOS ARM64 Build
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-smoke-test:
+    name: Build and boot-test (AArch64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-none
+
+      - name: Install QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-arm
+
+      - name: Build ParagonOS kernel
+        run: cargo build --release --target aarch64-unknown-none
+
+      - name: Boot-test in QEMU
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build-output
+          set +e
+          timeout 8s qemu-system-aarch64 \
+            -machine virt \
+            -cpu cortex-a57 \
+            -m 512M \
+            -nographic \
+            -monitor none \
+            -serial stdio \
+            -kernel target/aarch64-unknown-none/release/paragonos \
+            > build-output/boot.log 2>&1
+          qemu_status=$?
+          set -e
+
+          # QEMU is expected to keep running; timeout (124) is therefore normal.
+          if [ "$qemu_status" -ne 0 ] && [ "$qemu_status" -ne 124 ]; then
+            cat build-output/boot.log
+            exit "$qemu_status"
+          fi
+
+          cat build-output/boot.log
+          grep -q "PARAGONOS KERNEL INITIALIZED" build-output/boot.log
+
+      - name: Stage build outputs
+        run: |
+          mkdir -p build-output
+          cp target/aarch64-unknown-none/release/paragonos build-output/paragonos.elf
+
+      - name: Upload kernel and boot log
+        uses: actions/upload-artifact@v4
+        with:
+          name: paragonos-0.0.1
+          path: build-output/
+          if-no-files-found: error
+          retention-days: 14
