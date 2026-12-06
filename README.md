@@ -1,49 +1,51 @@
 # ParagonOS
 
-**ParagonOS 0.0.1 — First Boot**
+**Version 0.0.2 — Exception and Memory Foundations**
 
-A proprietary, mobile-first operating-system research project targeting ARM64 (AArch64).
-This milestone is a tiny freestanding kernel intended to boot under QEMU's `virt` machine.
-It is not yet a smartphone-ready operating system.
+ParagonOS is a proprietary, mobile-first operating-system research project targeting ARM64 (AArch64).
+This milestone continues the freestanding Rust kernel that successfully booted on QEMU's generic
+ARM64 `virt` machine in version 0.0.1.
 
-## Current milestone
+## What's new in 0.0.2
 
-- Freestanding Rust kernel (`no_std`, `no_main`)
-- AArch64 startup assembly and linker script
-- PL011 UART output on QEMU `virt`
-- GitHub Actions build and emulator smoke test
+- Installs an AArch64 exception vector table in `VBAR_EL1`.
+- Adds a fatal exception reporter for exceptions routed to the vector table.
+- Reports basic CPU state (`CurrentEL`, `MIDR_EL1`, and `MPIDR_EL1`).
+- Adds a bootstrap 4 KiB physical-frame bump allocator for the QEMU `virt` RAM map.
+- Keeps the GitHub Actions workflow under `.github/workflows/`.
 
-## Build locally (optional)
+## Build and test
 
-Install Rust and QEMU, then:
+GitHub Actions builds the `aarch64-unknown-none` kernel and boots it in QEMU.
+Open the repository's **Actions** tab after pushing the files.
 
-```sh
-rustup target add aarch64-unknown-none
-cargo build --release --target aarch64-unknown-none
-qemu-system-aarch64 -M virt -cpu cortex-a57 -nographic -monitor none \
-  -kernel target/aarch64-unknown-none/release/paragonos
+Expected serial output includes:
+
+```text
+PARAGONOS KERNEL INITIALIZED
+[ OK ] Exception vectors installed
+[ OK ] CPU information read
+[ OK ] Bootstrap physical memory allocator ready
+[ OK ] Allocated bootstrap frame
 ```
 
-The kernel should print `PARAGONOS KERNEL INITIALIZED`.
+The QEMU smoke test intentionally terminates the emulator after a short timeout.
+A timeout message from QEMU is expected if the success marker appeared first.
 
-## GitHub workflow
+## Important scope and limitations
 
-The workflow is at `.github/workflows/build.yml`. Push the repository contents to GitHub
-and open **Actions** to inspect the build. On success, download the `paragonos-0.0.1`
-artifact. It contains the ELF kernel and the emulator boot log.
+This remains a kernel bring-up project, not a usable phone OS.
 
-## Important limitations
+- The allocator is a simple monotonic bootstrap allocator: it does not free frames.
+- The memory map is specifically for QEMU `virt` with 512 MiB RAM (`0x40000000` through `0x60000000`).
+- The kernel currently assumes entry at EL1 with the MMU disabled, matching the tested QEMU direct-kernel boot configuration.
+- The exception table is installed at EL1. It is not yet a complete context-switching exception subsystem.
+- No MMU page tables, userspace, scheduler, filesystem, graphics, touchscreen, cellular, audio, networking, or physical-phone boot support exists yet.
 
-This is a first-boot proof of concept, not a complete OS. It does not yet implement
-virtual memory, scheduling, userspace, a filesystem, touchscreen, graphics, audio,
-networking, power management, or physical-phone boot support.
+Do not treat this build as safe to boot on a physical phone. Real devices need a supported boot chain,
+device tree, memory map, and device-specific drivers.
 
-The first QEMU target is the generic ARM64 `virt` platform. Real phones require
-device-specific boot-chain work, device trees, and hardware drivers.
+## Source policy
 
-## Project status
-
-Version: `0.0.1`  
-Architecture: AArch64  
-Kernel approach: planned microkernel; current milestone is a minimal kernel bring-up  
-Source license: proprietary; see `LICENSE`.
+The project is proprietary. See `LICENSE`. Review every future third-party dependency and its license
+before incorporating it into a closed-source distribution.
