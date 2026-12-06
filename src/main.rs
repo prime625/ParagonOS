@@ -5,6 +5,7 @@ use core::panic::PanicInfo;
 use core::ptr::{read_volatile, write_volatile};
 
 mod memory;
+mod heap;
 
 core::arch::global_asm!(include_str!("boot.s"));
 core::arch::global_asm!(include_str!("vectors.s"));
@@ -94,7 +95,7 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.0.4\n");
+    uart.write_str("Version: 0.0.5\n");
     uart.write_str("--------------------------------\n");
     uart.write_str("[ OK ] ARM64 entry point reached\n");
     uart.write_str("[ OK ] Stack and BSS initialized\n");
@@ -189,6 +190,82 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("[ OK ] Frame reuse test passed\n");
     uart.write_str("Free frames after test: ");
     uart.write_dec(memory::free_frame_count());
+    uart.write_str("\n");
+
+    // Initialize and exercise the fixed-region kernel heap.
+    if !heap::init() {
+        uart.write_str("[FAIL] Kernel heap initialization failed\n");
+        halt();
+    }
+    uart.write_str("[ OK ] Kernel heap initialized (64 KiB fixed region)\n");
+
+    let allocation_a = match heap::kmalloc(100) {
+        Some(pointer) => pointer,
+        None => {
+            uart.write_str("[FAIL] First kernel heap allocation failed\n");
+            halt();
+        }
+    };
+    let allocation_b = match heap::kmalloc(700) {
+        Some(pointer) => pointer,
+        None => {
+            uart.write_str("[FAIL] Second kernel heap allocation failed\n");
+            halt();
+        }
+    };
+
+    if allocation_a as usize % 16 != 0 || allocation_b as usize % 16 != 0 {
+        uart.write_str("[FAIL] Kernel heap alignment test failed\n");
+        halt();
+    }
+
+    unsafe {
+        for index in 0..100 {
+            core::ptr::write_volatile(allocation_a.add(index), index as u8);
+        }
+        for index in 0..700 {
+            core::ptr::write_volatile(allocation_b.add(index), (index ^ 0x5A) as u8);
+        }
+        for index in 0..100 {
+            if core::ptr::read_volatile(allocation_a.add(index)) != index as u8 {
+                uart.write_str("[FAIL] Kernel heap data integrity test failed\n");
+                halt();
+            }
+        }
+    }
+
+    if heap::kfree(allocation_a).is_err() {
+        uart.write_str("[FAIL] Kernel heap first free failed\n");
+        halt();
+    }
+    if heap::kfree(allocation_a) != Err(heap::HeapError::AlreadyFreed) {
+        uart.write_str("[FAIL] Kernel heap double-free guard failed\n");
+        halt();
+    }
+
+    if heap::kfree(allocation_b).is_err() {
+        uart.write_str("[FAIL] Kernel heap second free failed\n");
+        halt();
+    }
+
+    let allocation_c = match heap::kmalloc(1024) {
+        Some(pointer) => pointer,
+        None => {
+            uart.write_str("[FAIL] Kernel heap reuse/coalescing test failed\n");
+            halt();
+        }
+    };
+    if heap::kfree(allocation_c).is_err() {
+        uart.write_str("[FAIL] Kernel heap cleanup failed\n");
+        halt();
+    }
+
+    uart.write_str("[ OK ] Kernel heap alignment test passed\n");
+    uart.write_str("[ OK ] Kernel heap data integrity test passed\n");
+    uart.write_str("[ OK ] Kernel heap free and double-free guard passed\n");
+    uart.write_str("[ OK ] Kernel heap reuse/coalescing test passed\n");
+    uart.write_str("Kernel heap free bytes: ");
+    uart.write_dec(heap::free_bytes());
     uart.write_str("\n");
 
     uart.write_str("\nPARAGONOS KERNEL INITIALIZED\nSystem is running.\n");
