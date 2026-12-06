@@ -1,8 +1,6 @@
 /*
- * AArch64 entry point for QEMU virt.
- * This milestone assumes the emulator enters the kernel in a state where
- * normal AArch64 instructions are available. It establishes a private stack
- * and transfers control to Rust.
+ * AArch64 entry point for QEMU virt direct-kernel boot.
+ * This milestone expects EL1 with the MMU disabled, as in the tested setup.
  */
 
 .section .text.boot, "ax"
@@ -12,12 +10,10 @@
 _start:
     msr daifset, #0xf
 
-    /* Set up a 16-byte-aligned stack. */
     adrp x0, boot_stack_top
     add  x0, x0, :lo12:boot_stack_top
     mov  sp, x0
 
-    /* Clear the BSS section before entering Rust. */
     adrp x1, __bss_start
     add  x1, x1, :lo12:__bss_start
     adrp x2, __bss_end
