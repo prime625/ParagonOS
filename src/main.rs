@@ -40,6 +40,27 @@ impl Uart {
             self.write_byte(HEX[((value >> (shift * 4)) & 0xF) as usize]);
         }
     }
+
+    fn write_dec(&self, mut value: usize) {
+        if value == 0 {
+            self.write_byte(b'0');
+            return;
+        }
+
+        let mut digits = [0u8; 20];
+        let mut count = 0usize;
+
+        while value > 0 && count < digits.len() {
+            digits[count] = b'0' + (value % 10) as u8;
+            value /= 10;
+            count += 1;
+        }
+
+        while count > 0 {
+            count -= 1;
+            self.write_byte(digits[count]);
+        }
+    }
 }
 
 fn read_cpu_registers() -> (u64, u64, u64) {
@@ -59,6 +80,12 @@ extern "C" {
     static exception_vectors: u8;
 }
 
+fn halt() -> ! {
+    loop {
+        unsafe { core::arch::asm!("wfi", options(nomem, nostack, preserves_flags)); }
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn kernel_main() -> ! {
     let uart = Uart;
@@ -67,7 +94,7 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.0.3\n");
+    uart.write_str("Version: 0.0.4\n");
     uart.write_str("--------------------------------\n");
     uart.write_str("[ OK ] ARM64 entry point reached\n");
     uart.write_str("[ OK ] Stack and BSS initialized\n");
@@ -94,17 +121,17 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("[ OK ] Exception vectors installed\n");
 
     let kernel_end = unsafe { core::ptr::addr_of!(__kernel_end) as usize };
-    memory::init(kernel_end, 0x6000_0000);
-    uart.write_str("[ OK ] Bootstrap physical memory allocator ready\n");
-
-    match memory::allocate_frame() {
-        Some(frame) => {
-            uart.write_str("[ OK ] Allocated bootstrap frame at ");
-            uart.write_hex(frame as u64);
-            uart.write_str("\n");
-        }
-        None => uart.write_str("[FAIL] No bootstrap memory available\n"),
+    if !memory::init(kernel_end) {
+        uart.write_str("[FAIL] Physical frame allocator initialization failed\n");
+        halt();
     }
+
+    uart.write_str("[ OK ] Physical frame allocator initialized\n");
+    uart.write_str("Reserved frames: ");
+    uart.write_dec(memory::reserved_frame_count());
+    uart.write_str("\nFree frames: ");
+    uart.write_dec(memory::free_frame_count());
+    uart.write_str("\n");
 
     unsafe { memory::init_identity_map(); }
     uart.write_str("[ OK ] Page tables created (identity map)\n");
@@ -112,10 +139,60 @@ pub extern "C" fn kernel_main() -> ! {
     unsafe { memory::enable_mmu_el1(); }
     uart.write_str("[ OK ] MMU enabled at EL1\n");
 
-    uart.write_str("\nPARAGONOS KERNEL INITIALIZED\nSystem is running.\n");
-    loop {
-        unsafe { core::arch::asm!("wfi", options(nomem, nostack, preserves_flags)); }
+    // Exercise allocation, deallocation, and reuse while the identity map is active.
+    let first = match memory::allocate_frame() {
+        Some(frame) => frame,
+        None => {
+            uart.write_str("[FAIL] Physical frame allocation failed\n");
+            halt();
+        }
+    };
+
+    let second = match memory::allocate_frame() {
+        Some(frame) => frame,
+        None => {
+            uart.write_str("[FAIL] Second physical frame allocation failed\n");
+            halt();
+        }
+    };
+
+    if first == second {
+        uart.write_str("[FAIL] Allocator returned a duplicate frame\n");
+        halt();
     }
+
+    if memory::free_frame(first).is_err() {
+        uart.write_str("[FAIL] Physical frame deallocation failed\n");
+        halt();
+    }
+
+    let reused = match memory::allocate_frame() {
+        Some(frame) => frame,
+        None => {
+            uart.write_str("[FAIL] Frame reuse allocation failed\n");
+            halt();
+        }
+    };
+
+    if reused != first {
+        uart.write_str("[FAIL] Freed frame was not reused as expected\n");
+        halt();
+    }
+
+    if memory::free_frame(second).is_err() || memory::free_frame(reused).is_err() {
+        uart.write_str("[FAIL] Frame cleanup failed\n");
+        halt();
+    }
+
+    uart.write_str("[ OK ] Frame allocation test passed\n");
+    uart.write_str("[ OK ] Frame deallocation test passed\n");
+    uart.write_str("[ OK ] Frame reuse test passed\n");
+    uart.write_str("Free frames after test: ");
+    uart.write_dec(memory::free_frame_count());
+    uart.write_str("\n");
+
+    uart.write_str("\nPARAGONOS KERNEL INITIALIZED\nSystem is running.\n");
+    halt()
 }
 
 #[no_mangle]
@@ -124,16 +201,12 @@ pub extern "C" fn exception_handler(vector: u64) -> ! {
     uart.write_str("\n[ EXCEPTION ] AArch64 vector index: ");
     uart.write_hex(vector);
     uart.write_str("\nKernel halted.\n");
-    loop {
-        unsafe { core::arch::asm!("wfi", options(nomem, nostack, preserves_flags)); }
-    }
+    halt()
 }
 
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
     let uart = Uart;
     uart.write_str("\n[ PANIC ] ParagonOS kernel panic\n");
-    loop {
-        unsafe { core::arch::asm!("wfi", options(nomem, nostack, preserves_flags)); }
-    }
+    halt()
 }
