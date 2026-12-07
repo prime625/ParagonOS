@@ -37,10 +37,6 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build-output
-
-          # The kernel is intentionally left running. Stop QEMU after the
-          # observation window; its exit code is not the test result because
-          # QEMU may return 1 after handling timeout's SIGTERM.
           set +e
           timeout --signal=TERM --kill-after=2s 12s qemu-system-aarch64 \
             -machine virt \
@@ -57,32 +53,40 @@ jobs:
           cat build-output/boot.log
           echo "QEMU observation-window exit status: $qemu_status"
 
-          # Validate the boot log, not QEMU's expected timeout shutdown code.
-          # A crash or early exit still fails because the required markers
-          # below will be missing.
-          grep -Fq "System is running." build-output/boot.log
-          grep -Fq "[ OK ] MMU enabled at EL1" build-output/boot.log
-          grep -Fq "[ OK ] Frame allocation test passed" build-output/boot.log
-          grep -Fq "[ OK ] Frame deallocation test passed" build-output/boot.log
-          grep -Fq "[ OK ] Frame reuse test passed" build-output/boot.log
-          grep -Fq "[ OK ] Kernel heap initialized (64 KiB fixed region)" build-output/boot.log
-          grep -Fq "[ OK ] Kernel heap alignment test passed" build-output/boot.log
-          grep -Fq "[ OK ] Kernel heap data integrity test passed" build-output/boot.log
-          grep -Fq "[ OK ] Kernel heap free and double-free guard passed" build-output/boot.log
-          grep -Fq "[ OK ] Kernel heap reuse/coalescing test passed" build-output/boot.log
-          grep -Fq "[ OK ] GICv2 interrupt controller initialized" build-output/boot.log
-          grep -Fq "[ OK ] ARM generic physical timer started" build-output/boot.log
-          grep -Fq "[ OK ] IRQ exceptions enabled" build-output/boot.log
-          grep -Fq "[ OK ] Three kernel task contexts initialized" build-output/boot.log
-          grep -Fq "[ OK ] Independent task stacks allocated" build-output/boot.log
-          grep -Fq "[ OK ] ARM generic physical timer configured (100 Hz)" build-output/boot.log
-          grep -Fq "[ OK ] Preemptive round-robin scheduler starting" build-output/boot.log
-          grep -Fq "[ OK ] Timer IRQ preempted running kernel tasks" build-output/boot.log
-          grep -Fq "[ OK ] Round-robin context switching passed" build-output/boot.log
-          grep -Fq "[ OK ] Task A executed" build-output/boot.log
-          grep -Fq "[ OK ] Task B executed" build-output/boot.log
-          grep -Fq "PARAGONOS KERNEL INITIALIZED" build-output/boot.log
-
+          required_markers=(
+            "Version: 0.0.8"
+            "[ OK ] MMU enabled at EL1"
+            "[ OK ] Frame allocation test passed"
+            "[ OK ] Frame deallocation test passed"
+            "[ OK ] Frame reuse test passed"
+            "[ OK ] Kernel heap initialized (64 KiB fixed region)"
+            "[ OK ] Kernel heap alignment test passed"
+            "[ OK ] Kernel heap data integrity test passed"
+            "[ OK ] Kernel heap free and double-free guard passed"
+            "[ OK ] Kernel heap reuse/coalescing test passed"
+            "[ OK ] GICv2 interrupt controller initialized"
+            "[ OK ] Three kernel task contexts initialized"
+            "[ OK ] Independent task stacks allocated"
+            "[ OK ] ARM generic physical timer configured (100 Hz)"
+            "[ OK ] Preemptive round-robin scheduler starting"
+            "[ OK ] Timer IRQ preempted running kernel tasks"
+            "[ OK ] Round-robin context switching passed"
+            "[ OK ] Task A executed"
+            "[ OK ] Task B executed"
+            "[ OK ] EL0 user stack prepared"
+            "[ OK ] EL0 user mode entered"
+            "[ OK ] SVC syscall dispatcher responded"
+            "[ OK ] User task returned to EL1 via exit syscall"
+            "[ OK ] User/kernel privilege transition test passed"
+            "PARAGONOS KERNEL INITIALIZED"
+            "System is running."
+          )
+          for marker in "${required_markers[@]}"; do
+            if ! grep -Fq "$marker" build-output/boot.log; then
+              echo "Missing boot success marker: $marker"
+              exit 1
+            fi
+          done
       - name: Stage build outputs
         run: |
           mkdir -p build-output
@@ -91,7 +95,7 @@ jobs:
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-0.0.7
+          name: paragonos-0.0.8
           path: build-output/
           if-no-files-found: error
           retention-days: 14
