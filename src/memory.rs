@@ -230,7 +230,8 @@ fn normal_block_descriptor(address: usize) -> u64 {
         | 0b01
         | (0b11 << 8)
         | (1 << 10)
-        | (1 << 54)
+        // UXN is clear for this EL0 execution experiment. This is not
+        // memory isolation: the current identity map exposes RAM to EL0.
         // AttrIdx 0: Normal write-back memory (MAIR_EL1[7:0] = 0xFF).
 }
 
