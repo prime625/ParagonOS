@@ -1,64 +1,35 @@
-# ParagonOS 0.0.9 — Page-Grained Memory Protection Foundations
+# ParagonOS 0.1.0 — Process Address-Space Foundations
 
-ParagonOS is a mobile-first AArch64 operating-system research project. This
-incremental milestone builds on the 0.0.8 EL0/SVC and 0.0.7 scheduler work.
+This milestone introduces separate AArch64 TTBR0 page-table roots for two
+demonstration processes and validates switching between them.
 
-## What's new
+## New in 0.1.0
+- Two independent L1 page-table roots.
+- Private L2 tables for the low and RAM regions in each address space.
+- Bootstrap mappings cloned into each process table set.
+- TTBR0_EL1 switching with translation invalidation barriers.
+- Tests for Process A, Process B, and restoring the kernel root.
 
-- Adds a level-3 page table for a dedicated 2 MiB virtual-memory window.
-- Installs 4 KiB page descriptors rather than a single 2 MiB block descriptor
-  in that window.
-- Adds an EL0-accessible read/write, execute-never data-page descriptor.
-- Adds an EL1-only read/write, execute-never data-page descriptor.
-- Verifies the physical-address, AP, PXN and UXN descriptor fields.
-- Exercises read/write access through both mapped virtual pages.
-- Keeps the existing kernel identity map and EL0/SVC demonstration intact.
+## Important limitations
+This is an address-space switching foundation, not complete process isolation.
+The L1 roots and L2 tables are distinct, but their current leaf/block mappings
+are cloned from the bootstrap map. The existing protection L3 table and
+physical RAM mappings remain shared. User code, stacks and kernel memory have
+not yet been placed into properly separated per-process mappings. Do not run
+untrusted code or describe this milestone as secure isolation.
 
-## Important scope and security note
-
-This milestone establishes and tests page-granular mapping and permission
-metadata. It does **not** yet provide complete process isolation.
-
-The two test pages live in a dedicated, otherwise-unused 2 MiB window at
-0x5FE00000. The first page is mapped EL0/EL1 read-write and non-executable;
-the second is mapped EL1-only read-write and non-executable. The kernel still
-runs using the existing identity-mapped address space, and the existing EL0
-test routine has not yet been relocated into a separately protected user
-address space. Do not treat this build as secure for untrusted applications.
-
-The next stages must build per-process page-table roots, map user code/data and
-stacks into those roots, keep kernel mappings privileged-only, validate syscall
-pointers, and switch TTBR0 safely during process context switches.
+Next work must add per-process L3 tables, user-only code/data/stack pages,
+privileged-only kernel mappings, page-fault handling, syscall pointer checks,
+and scheduler integration so each task restores its own TTBR0 root.
 
 ## Expected new boot markers
-
 ```text
-[ OK ] 4 KiB page-granular mapping installed
-[ OK ] EL0-accessible page descriptor verified
-[ OK ] Kernel-only page descriptor verified
-[ OK ] User/kernel page execute-never permissions verified
-[ OK ] Page mapping read/write test passed
+[ OK ] Two independent process page-table roots created
+[ OK ] Process A TTBR0 address-space switch passed
+[ OK ] Process B TTBR0 address-space switch passed
+[ OK ] Kernel address-space restored
+[ OK ] Address-space switching test passed
 ```
 
-## Current target and limitations
-
-- QEMU `virt`, Cortex-A57, 512 MiB RAM.
-- AArch64 EL1, 4 KiB translation granule, 39-bit TTBR0 address space.
-- One dedicated L3 mapping window; not a general-purpose virtual-memory
-  manager.
-- No per-process page-table roots or address-space switching yet.
-- No user-mode fault isolation test or syscall pointer validation yet.
-- No SMP, real-phone boot support, or production security claim.
-
-## Roadmap
-
-- 0.0.4 — Physical frame allocator
-- 0.0.5 — Kernel heap allocator
-- 0.0.6 — ARM64 interrupts and hardware timer
-- 0.0.7 — Kernel task scheduler
-- 0.0.8 — SVC system calls and EL0 entry
-- 0.0.9 — Page-granular memory mapping and permission foundations
-- 0.1.0 — Per-process address spaces and actual user/kernel isolation
-
-QEMU is stopped after the CI observation window. Its timeout exit status is
-not used as the kernel test result; the workflow checks captured boot markers.
+Target: QEMU virt, Cortex-A57, 512 MiB RAM, AArch64 EL1, 4 KiB granule.
+No physical-phone or production-workload support is claimed.
