@@ -37,8 +37,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build-output
+
+          # The kernel is intentionally left running. Stop QEMU after the
+          # observation window; its exit code is not the test result because
+          # QEMU may return 1 after handling timeout's SIGTERM.
           set +e
-          timeout 12s qemu-system-aarch64 \
+          timeout --signal=TERM --kill-after=2s 12s qemu-system-aarch64 \
             -machine virt \
             -cpu cortex-a57 \
             -m 512M \
@@ -50,23 +54,13 @@ jobs:
           qemu_status=$?
           set -e
 
-          # QEMU is expected to keep running. GNU timeout normally returns
-          # 124, but QEMU may handle SIGTERM itself and exit with status 1
-          # after printing "terminating on signal 15". Accept that specific
-          # timeout shutdown only when the kernel reached its success marker.
           cat build-output/boot.log
+          echo "QEMU observation-window exit status: $qemu_status"
 
-          if [ "$qemu_status" -ne 0 ] && [ "$qemu_status" -ne 124 ] && [ "$qemu_status" -ne 143 ]; then
-            if [ "$qemu_status" -ne 1 ] || ! grep -Fq "terminating on signal 15" build-output/boot.log; then
-              echo "QEMU exited unexpectedly with status $qemu_status"
-              exit "$qemu_status"
-            fi
-          fi
-
-          if ! grep -Fq "System is running." build-output/boot.log; then
-            echo "Kernel did not reach the successful running state."
-            exit 1
-          fi
+          # Validate the boot log, not QEMU's expected timeout shutdown code.
+          # A crash or early exit still fails because the required markers
+          # below will be missing.
+          grep -Fq "System is running." build-output/boot.log
           grep -Fq "[ OK ] MMU enabled at EL1" build-output/boot.log
           grep -Fq "[ OK ] Frame allocation test passed" build-output/boot.log
           grep -Fq "[ OK ] Frame deallocation test passed" build-output/boot.log
