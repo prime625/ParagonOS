@@ -50,13 +50,23 @@ jobs:
           qemu_status=$?
           set -e
 
-          # QEMU is expected to keep running; timeout status 124 is normal.
-          if [ "$qemu_status" -ne 0 ] && [ "$qemu_status" -ne 124 ]; then
-            cat build-output/boot.log
-            exit "$qemu_status"
+          # QEMU is expected to keep running. GNU timeout normally returns
+          # 124, but QEMU may handle SIGTERM itself and exit with status 1
+          # after printing "terminating on signal 15". Accept that specific
+          # timeout shutdown only when the kernel reached its success marker.
+          cat build-output/boot.log
+
+          if [ "$qemu_status" -ne 0 ] && [ "$qemu_status" -ne 124 ] && [ "$qemu_status" -ne 143 ]; then
+            if [ "$qemu_status" -ne 1 ] || ! grep -Fq "terminating on signal 15" build-output/boot.log; then
+              echo "QEMU exited unexpectedly with status $qemu_status"
+              exit "$qemu_status"
+            fi
           fi
 
-          cat build-output/boot.log
+          if ! grep -Fq "System is running." build-output/boot.log; then
+            echo "Kernel did not reach the successful running state."
+            exit 1
+          fi
           grep -Fq "[ OK ] MMU enabled at EL1" build-output/boot.log
           grep -Fq "[ OK ] Frame allocation test passed" build-output/boot.log
           grep -Fq "[ OK ] Frame deallocation test passed" build-output/boot.log
