@@ -21,6 +21,11 @@
     .space 124
 .endm
 
+.macro SYNC_VECTOR
+    b sync_entry
+    .space 124
+.endm
+
 exception_vectors:
     /* Current EL using SP0: Sync, IRQ, FIQ, SError */
     VECTOR 0
@@ -35,8 +40,8 @@ exception_vectors:
     VECTOR 7
 
     /* Lower EL using AArch64: Sync, IRQ, FIQ, SError */
-    VECTOR 8
-    VECTOR 9
+    SYNC_VECTOR
+    IRQ_VECTOR
     VECTOR 10
     VECTOR 11
 
@@ -135,3 +140,111 @@ start_task_context:
     /* eret restores the task's SPSR_EL1, which enables IRQ for EL1h. */
     eret
 .size start_task_context, . - start_task_context
+
+
+/* Lower-EL synchronous exception entry for AArch64 SVC calls. */
+.global sync_entry
+.type sync_entry, %function
+sync_entry:
+    sub sp, sp, #272
+    stp x0,  x1,  [sp, #0]
+    stp x2,  x3,  [sp, #16]
+    stp x4,  x5,  [sp, #32]
+    stp x6,  x7,  [sp, #48]
+    stp x8,  x9,  [sp, #64]
+    stp x10, x11, [sp, #80]
+    stp x12, x13, [sp, #96]
+    stp x14, x15, [sp, #112]
+    stp x16, x17, [sp, #128]
+    stp x18, x19, [sp, #144]
+    stp x20, x21, [sp, #160]
+    stp x22, x23, [sp, #176]
+    stp x24, x25, [sp, #192]
+    stp x26, x27, [sp, #208]
+    stp x28, x29, [sp, #224]
+    str x30, [sp, #240]
+    mrs x9, ELR_EL1
+    str x9, [sp, #248]
+    mrs x9, SPSR_EL1
+    str x9, [sp, #256]
+    str xzr, [sp, #264]
+    mov x0, sp
+    bl sync_handler
+    mov sp, x0
+    ldr x9, [sp, #248]
+    msr ELR_EL1, x9
+    ldr x9, [sp, #256]
+    msr SPSR_EL1, x9
+    ldp x0,  x1,  [sp, #0]
+    ldp x2,  x3,  [sp, #16]
+    ldp x4,  x5,  [sp, #32]
+    ldp x6,  x7,  [sp, #48]
+    ldp x8,  x9,  [sp, #64]
+    ldp x10, x11, [sp, #80]
+    ldp x12, x13, [sp, #96]
+    ldp x14, x15, [sp, #112]
+    ldp x16, x17, [sp, #128]
+    ldp x18, x19, [sp, #144]
+    ldp x20, x21, [sp, #160]
+    ldp x22, x23, [sp, #176]
+    ldp x24, x25, [sp, #192]
+    ldp x26, x27, [sp, #208]
+    ldp x28, x29, [sp, #224]
+    ldr x30, [sp, #240]
+    add sp, sp, #272
+    eret
+.size sync_entry, . - sync_entry
+
+/* x0 = EL0 entry, x1 = EL0 stack top. Save the EL1 continuation. */
+.global enter_user_mode
+.type enter_user_mode, %function
+enter_user_mode:
+    mov x9, sp
+    adrp x10, USER_RETURN_SP
+    add x10, x10, :lo12:USER_RETURN_SP
+    str x9, [x10]
+    adrp x10, USER_RETURN_LR
+    add x10, x10, :lo12:USER_RETURN_LR
+    str x30, [x10]
+    msr SP_EL0, x1
+    msr ELR_EL1, x0
+    mov x9, #0x3C0
+    msr SPSR_EL1, x9
+    isb
+    eret
+.size enter_user_mode, . - enter_user_mode
+
+/* SYS_EXIT returns here at EL1h and resumes the saved Rust caller. */
+.global user_return_trampoline
+.type user_return_trampoline, %function
+user_return_trampoline:
+    adrp x9, USER_RETURN_SP
+    add x9, x9, :lo12:USER_RETURN_SP
+    ldr x10, [x9]
+    adrp x9, USER_RETURN_LR
+    add x9, x9, :lo12:USER_RETURN_LR
+    ldr x11, [x9]
+    mov sp, x10
+    br x11
+.size user_return_trampoline, . - user_return_trampoline
+
+/* EL0 test: SYS_PING (0), verify "PARA", then SYS_EXIT (1). */
+.global user_test_entry
+.type user_test_entry, %function
+user_test_entry:
+    mov x8, #0
+    svc #0
+    movz x9, #0x5241
+    movk x9, #0x5041, lsl #16
+    cmp x0, x9
+    b.ne 1f
+    mov x0, #1
+    mov x8, #1
+    svc #0
+    b .
+1:
+    mov x0, #0
+    mov x8, #1
+    svc #0
+    b .
+.size user_test_entry, . - user_test_entry
