@@ -1,35 +1,42 @@
-# ParagonOS 0.1.0 — Process Address-Space Foundations
+# ParagonOS 0.1.2 — Process Isolation and Fault-Boundary Foundations
 
-This milestone introduces separate AArch64 TTBR0 page-table roots for two
-demonstration processes and validates switching between them.
+This combined release delivers the planned 0.1.1 and 0.1.2 work in one
+incremental update.
 
-## New in 0.1.0
-- Two independent L1 page-table roots.
-- Private L2 tables for the low and RAM regions in each address space.
-- Bootstrap mappings cloned into each process table set.
-- TTBR0_EL1 switching with translation invalidation barriers.
-- Tests for Process A, Process B, and restoring the kernel root.
+## 0.1.1 — Process memory isolation foundations
+- Each demonstration process owns private L1, L2, and L3 page-table structures.
+- Each process has a private user page and a separate EL1-only page.
+- RAM identity block mappings in process roots are changed to privileged-only.
+- The same user virtual address resolves to different physical frames in each
+  process; the boot test writes one value in A, another in B, and verifies A's
+  value remains unchanged after switching back.
+- TTBR0_EL1 switching and kernel-root restoration remain covered.
 
-## Important limitations
-This is an address-space switching foundation, not complete process isolation.
-The L1 roots and L2 tables are distinct, but their current leaf/block mappings
-are cloned from the bootstrap map. The existing protection L3 table and
-physical RAM mappings remain shared. User code, stacks and kernel memory have
-not yet been placed into properly separated per-process mappings. Do not run
-untrusted code or describe this milestone as secure isolation.
+## 0.1.2 — Fault handling and syscall pointer validation
+- Adds a range-validation syscall (x8 = 2, x0 = address, x1 = length).
+- Valid buffers must fit entirely inside the process demo's mapped user page.
+- Invalid/kernel-only ranges return `-EFAULT` (`-14`).
+- Adds lower-EL data-abort recognition for the deliberately protected test page.
+- A deliberate EL0 read from that page is recovered to the saved EL1 caller.
 
-Next work must add per-process L3 tables, user-only code/data/stack pages,
-privileged-only kernel mappings, page-fault handling, syscall pointer checks,
-and scheduler integration so each task restores its own TTBR0 root.
+## Important scope limits
+This is still an early QEMU kernel foundation, not production-grade process
+isolation. The process-specific L3 mappings and physical-frame separation are
+tested from EL1, while the EL0 fault test uses the dedicated bootstrap
+protection mapping. The demonstration processes are not yet integrated into
+the scheduler, and there is no general virtual-memory manager, copy-on-write,
+demand paging, process teardown, or complete syscall object model. User
+buffers must not be treated as safe merely because they pass this narrow
+single-page range check. Do not run untrusted code.
 
 ## Expected new boot markers
 ```text
-[ OK ] Two independent process page-table roots created
-[ OK ] Process A TTBR0 address-space switch passed
-[ OK ] Process B TTBR0 address-space switch passed
-[ OK ] Kernel address-space restored
-[ OK ] Address-space switching test passed
+[ OK ] Two isolated process page-table roots created
+[ OK ] Private process L3 user/kernel permissions verified
+[ OK ] Process-private physical memory verified
+[ OK ] EL0 kernel-page permission fault recovered
+[ OK ] User fault returned safely to EL1
 ```
 
-Target: QEMU virt, Cortex-A57, 512 MiB RAM, AArch64 EL1, 4 KiB granule.
-No physical-phone or production-workload support is claimed.
+Target remains QEMU `virt`, Cortex-A57, 512 MiB RAM, AArch64 EL1, 4 KiB
+translation granule. Physical hardware support is not claimed.
