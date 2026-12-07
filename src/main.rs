@@ -7,6 +7,7 @@ use core::ptr::{read_volatile, write_volatile};
 mod memory;
 mod heap;
 mod timer;
+mod scheduler;
 
 core::arch::global_asm!(include_str!("boot.s"));
 core::arch::global_asm!(include_str!("vectors.s"));
@@ -96,7 +97,7 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.0.6\n");
+    uart.write_str("Version: 0.0.7\n");
     uart.write_str("--------------------------------\n");
     uart.write_str("[ OK ] ARM64 entry point reached\n");
     uart.write_str("[ OK ] Stack and BSS initialized\n");
@@ -269,39 +270,90 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_dec(heap::free_bytes());
     uart.write_str("\n");
 
-    // Configure the QEMU virt GICv2 CPU/distributor interfaces and the
-    // AArch64 EL1 physical timer. IRQs remain masked until start().
+    // Configure the QEMU virt GICv2 CPU/distributor interfaces. The timer is
+    // armed with IRQs still masked; the first task restore unmasks them only
+    // after execution has moved onto a dedicated task stack.
     if !timer::init_controller() {
         uart.write_str("[FAIL] GIC interrupt controller initialization failed\n");
         halt();
     }
     uart.write_str("[ OK ] GICv2 interrupt controller initialized\n");
 
-    if !timer::start() {
+    if !scheduler::init([task_a, task_b, scheduler_monitor]) {
+        uart.write_str("[FAIL] Kernel task scheduler initialization failed\n");
+        halt();
+    }
+    uart.write_str("[ OK ] Three kernel task contexts initialized\n");
+    uart.write_str("[ OK ] Independent task stacks allocated\n");
+
+    if !timer::start_masked() {
         uart.write_str("[FAIL] ARM generic physical timer initialization failed\n");
         halt();
     }
-    uart.write_str("[ OK ] ARM generic physical timer started\n");
-    uart.write_str("[ OK ] IRQ exceptions enabled\n");
+    uart.write_str("[ OK ] ARM generic physical timer configured (100 Hz)\n");
+    uart.write_str("[ OK ] Preemptive round-robin scheduler starting\n");
 
-    // Wait for real hardware timer IRQs. The interrupt handler rearms the
-    // timer and increments an atomic tick counter without printing in IRQ context.
-    while timer::ticks() < 3 {
-        unsafe { core::arch::asm!("wfi", options(nomem, nostack, preserves_flags)); }
+    scheduler::start()
+
+}
+
+static TASK_A_ITERATIONS: core::sync::atomic::AtomicU64 =
+    core::sync::atomic::AtomicU64::new(0);
+static TASK_B_ITERATIONS: core::sync::atomic::AtomicU64 =
+    core::sync::atomic::AtomicU64::new(0);
+
+extern "C" fn task_a() -> ! {
+    loop {
+        TASK_A_ITERATIONS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        core::hint::spin_loop();
     }
-    timer::stop();
-    uart.write_str("[ OK ] Timer interrupt handler fired\n");
-    uart.write_str("Timer ticks received: ");
-    uart.write_dec(timer::ticks() as usize);
-    uart.write_str("\n");
+}
 
-    uart.write_str("\nPARAGONOS KERNEL INITIALIZED\nSystem is running.\n");
-    halt()
+extern "C" fn task_b() -> ! {
+    loop {
+        TASK_B_ITERATIONS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        core::hint::spin_loop();
+    }
+}
+
+extern "C" fn scheduler_monitor() -> ! {
+    let uart = Uart;
+    // The monitor is itself scheduled like the other tasks. It waits until
+    // timer IRQs have repeatedly preempted the CPU and both worker tasks ran.
+    loop {
+        let ticks = timer::ticks();
+        let a = TASK_A_ITERATIONS.load(core::sync::atomic::Ordering::Acquire);
+        let b = TASK_B_ITERATIONS.load(core::sync::atomic::Ordering::Acquire);
+        if ticks >= 30 && a > 0 && b > 0 && scheduler::switch_count() >= 6 {
+            timer::stop();
+            uart.write_str("[ OK ] Timer IRQ preempted running kernel tasks\n");
+            uart.write_str("[ OK ] Round-robin context switching passed\n");
+            uart.write_str("[ OK ] Task A executed\n");
+            uart.write_str("[ OK ] Task B executed\n");
+            uart.write_str("Timer ticks received: ");
+            uart.write_dec(ticks as usize);
+            uart.write_str("\nScheduler context switches: ");
+            uart.write_dec(scheduler::switch_count() as usize);
+            uart.write_str("\nTask A iterations: ");
+            uart.write_dec(a as usize);
+            uart.write_str("\nTask B iterations: ");
+            uart.write_dec(b as usize);
+            uart.write_str("\n\nPARAGONOS KERNEL INITIALIZED\nSystem is running.\n");
+            halt();
+        }
+        core::hint::spin_loop();
+    }
 }
 
 #[no_mangle]
-pub extern "C" fn irq_handler() {
-    timer::handle_irq();
+pub extern "C" fn irq_handler(
+    context: *mut scheduler::InterruptContext,
+) -> *mut scheduler::InterruptContext {
+    if timer::handle_irq() {
+        scheduler::on_timer_tick(context)
+    } else {
+        context
+    }
 }
 
 #[no_mangle]
