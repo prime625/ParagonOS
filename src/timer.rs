@@ -56,8 +56,9 @@ pub fn init_controller() -> bool {
     }
 }
 
-/// Start the EL1 physical timer at 100 Hz and unmask IRQ exceptions.
-pub fn start() -> bool {
+/// Configure and start the EL1 physical timer at 100 Hz while keeping IRQs masked.
+/// The scheduler's first context restore unmasks IRQs only after a task stack is active.
+pub fn start_masked() -> bool {
     let frequency: u64;
     unsafe {
         core::arch::asm!("mrs {0}, CNTFRQ_EL0", out(reg) frequency, options(nomem, nostack, preserves_flags));
@@ -83,10 +84,24 @@ pub fn start() -> bool {
             options(nostack, preserves_flags)
         );
         core::arch::asm!("dsb sy", "isb", options(nostack, preserves_flags));
-        // DAIF bit 7 masks IRQ. Clear only that bit; leave FIQ/SError masked.
-        core::arch::asm!("msr daifclr, #2", options(nomem, nostack, preserves_flags));
     }
     true
+}
+
+/// Start the timer and immediately unmask IRQs. Kept for simple non-scheduler tests.
+pub fn start() -> bool {
+    if !start_masked() {
+        return false;
+    }
+    enable_irqs();
+    true
+}
+
+/// Unmask IRQ exceptions while leaving FIQ and SError masked.
+pub fn enable_irqs() {
+    unsafe {
+        core::arch::asm!("msr daifclr, #2", options(nomem, nostack, preserves_flags));
+    }
 }
 
 /// Stop the physical timer and mask IRQ exceptions again.
@@ -107,16 +122,16 @@ pub fn ticks() -> u64 {
 }
 
 /// Called from the assembly IRQ entry after it saves the interrupted context.
-/// The handler acknowledges the GIC interrupt, rearms the timer, and EOIs it.
-pub fn handle_irq() {
-    let interrupt_id: u32;
+/// Acknowledges and completes the GIC interrupt. Returns true for timer IRQs.
+pub fn handle_irq() -> bool {
     unsafe {
-        interrupt_id = mmio_read(GICC_IAR) & 0x3FF;
+        let interrupt_id = mmio_read(GICC_IAR) & 0x3FF;
         if interrupt_id == 1023 {
-            return; // GIC spurious interrupt; no EOI is required.
+            return false; // GIC spurious interrupt; no EOI is required.
         }
 
-        if interrupt_id == PHYSICAL_TIMER_IRQ {
+        let is_timer = interrupt_id == PHYSICAL_TIMER_IRQ;
+        if is_timer {
             let interval = TIMER_INTERVAL.load(Ordering::Acquire);
             if interval != 0 {
                 core::arch::asm!(
@@ -132,5 +147,6 @@ pub fn handle_irq() {
         // Complete this interrupt at the GIC CPU interface.
         mmio_write(GICC_EOIR, interrupt_id);
         core::arch::asm!("dsb sy", options(nostack, preserves_flags));
+        is_timer
     }
 }
