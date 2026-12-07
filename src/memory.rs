@@ -256,7 +256,15 @@ pub unsafe fn init_identity_map() {
     write_volatile(l1, table_descriptor(l2_low as usize));
     write_volatile(l1.add(1), table_descriptor(l2_ram as usize));
 
-    // UART 0x09000000 is L1[0], L2 index 72.
+    // QEMU virt GICv2 distributor/CPU interface occupy the 2 MiB block
+    // beginning at 0x08000000. Map it as Device memory before touching GIC MMIO.
+    let gic_l2_index = 0x0800_0000usize / BLOCK_SIZE;
+    write_volatile(
+        l2_low.add(gic_l2_index),
+        device_block_descriptor(gic_l2_index * BLOCK_SIZE),
+    );
+
+    // PL011 UART 0x09000000 is L1[0], L2 index 72.
     let uart_l2_index = 0x0900_0000usize / BLOCK_SIZE;
     write_volatile(
         l2_low.add(uart_l2_index),
