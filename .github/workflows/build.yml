@@ -66,6 +66,10 @@ jobs:
           grep -Fq "[ OK ] Kernel heap data integrity test passed" build-output/boot.log
           grep -Fq "[ OK ] Kernel heap free and double-free guard passed" build-output/boot.log
           grep -Fq "[ OK ] Kernel heap reuse/coalescing test passed" build-output/boot.log
+          grep -Fq "[ OK ] GICv2 interrupt controller initialized" build-output/boot.log
+          grep -Fq "[ OK ] ARM generic physical timer started" build-output/boot.log
+          grep -Fq "[ OK ] IRQ exceptions enabled" build-output/boot.log
+          grep -Fq "[ OK ] Timer interrupt handler fired" build-output/boot.log
           grep -Fq "PARAGONOS KERNEL INITIALIZED" build-output/boot.log
 
       - name: Stage build outputs
@@ -76,7 +80,7 @@ jobs:
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-0.0.5
+          name: paragonos-0.0.6
           path: build-output/
           if-no-files-found: error
           retention-days: 14
