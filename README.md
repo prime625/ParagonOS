@@ -1,78 +1,44 @@
-# ParagonOS 0.0.5 — Kernel Heap Allocator
+# ParagonOS 0.0.6 — ARM64 Interrupts and Hardware Timer
 
-ParagonOS is a proprietary, mobile-first AArch64 operating-system research
-project. This milestone adds a small dynamic kernel heap on top of the
-0.0.4 physical frame allocator.
+ParagonOS is a proprietary, mobile-first AArch64 operating-system research project. This milestone carries forward the 0.0.4 physical frame allocator and the 0.0.5 kernel heap, then adds the first working interrupt-driven timer path for the QEMU `virt` machine.
 
-## What's new in 0.0.5
+## Included milestones
 
-- Adds a 64 KiB statically reserved kernel heap region.
-- Adds a first-fit free-list allocator with 16-byte payload alignment.
-- Adds `heap::kmalloc(size)` and `heap::kfree(pointer)`.
-- Splits large free blocks and coalesces adjacent free blocks on release.
-- Rejects null, unknown/interior, and double-freed pointers.
-- Adds allocation, alignment, data-integrity, free, reuse, and coalescing
-  boot-time tests.
-- Keeps the existing ARM64 QEMU build and boot-test workflow.
+- 0.0.4: bitmap-based 4 KiB physical frame allocator and identity-mapped MMU.
+- 0.0.5: 64 KiB fixed-region kernel heap with `kmalloc`/`kfree`, block splitting, coalescing, alignment and double-free checks.
+- 0.0.6: AArch64 EL1 IRQ entry/return path, GICv2 setup for QEMU `virt`, and the ARM generic physical timer at 100 Hz.
 
-## Important implementation detail
+## 0.0.6 details
 
-The first heap is a fixed 64 KiB region inside the kernel's static BSS image.
-It is identity-mapped by the current QEMU memory map and is therefore reserved
-from the physical frame allocator as part of the kernel image. It does not yet
-grow, request frames dynamically, or manage virtual address spaces.
+- The current-EL/SPx IRQ vector now enters a dedicated assembly routine.
+- The routine saves x0-x30 in a 16-byte-aligned 256-byte stack frame, calls the Rust IRQ dispatcher, restores registers, and returns with `eret`.
+- The QEMU `virt` GICv2 distributor and CPU interface are initialized; their 0x08000000 MMIO region is mapped as Device memory in the identity map.
+- Physical timer PPI interrupt ID 30 is enabled.
+- `CNTFRQ_EL0` determines the timer frequency; `CNTP_TVAL_EL0` schedules a 100 Hz periodic interrupt.
+- The IRQ handler acknowledges the GIC, rearms the timer, increments an atomic tick counter, and sends end-of-interrupt.
+- The boot test waits for at least three actual timer interrupts before reporting success.
 
-The allocator is protected by a simple spinlock suitable only for this early
-single-core bring-up. Interrupt-safe and SMP-aware synchronization will be
-needed before enabling preemptive multitasking.
+## Target and limitations
 
-## Expected boot output
+This is specifically for QEMU `virt` with the current GICv2-compatible configuration and 512 MiB RAM map. It is not yet a portable interrupt-controller layer and is not ready for physical phones or arbitrary ARM64 boards. Other exception classes still report and halt. The IRQ path is a foundation for scheduling, not yet a preemptive task scheduler. The heap remains a fixed 64 KiB region.
 
-Successful output should include:
+The simple spinlocks in the frame and heap allocators are not yet IRQ-safe or SMP-safe. Do not call those allocator functions from interrupt context. The timer IRQ handler deliberately avoids heap operations and UART printing.
+
+## Expected additional boot markers
 
 ```text
-[ OK ] Physical frame allocator initialized
-[ OK ] MMU enabled at EL1
-[ OK ] Frame allocation test passed
-[ OK ] Frame deallocation test passed
-[ OK ] Frame reuse test passed
-[ OK ] Kernel heap initialized (64 KiB fixed region)
-[ OK ] Kernel heap alignment test passed
-[ OK ] Kernel heap data integrity test passed
-[ OK ] Kernel heap free and double-free guard passed
-[ OK ] Kernel heap reuse/coalescing test passed
-
-PARAGONOS KERNEL INITIALIZED
-System is running.
+[ OK ] GICv2 interrupt controller initialized
+[ OK ] ARM generic physical timer started
+[ OK ] IRQ exceptions enabled
+[ OK ] Timer interrupt handler fired
+Timer ticks received: 3
 ```
 
-The workflow intentionally terminates QEMU after its boot-test timeout. The
-timeout termination message is expected after all success markers.
-
-## Current limitations
-
-- The physical memory map is fixed for QEMU `virt` with 512 MiB RAM at
-  `0x40000000..0x60000000`.
-- The heap is fixed-size and does not yet grow from physical frames.
-- There is no virtual address-space manager, userspace, scheduler, filesystem,
-  graphics stack, or physical-phone boot support yet.
-- The current lock is not yet designed for interrupt handlers or SMP.
-- The current exception handler reports an exception and halts; full interrupt
-  dispatch and timer support are planned for a later milestone.
-
-Do not boot this build on a physical phone. Real devices require a supported
-boot chain, device tree, memory map, and device-specific drivers.
+QEMU is intentionally stopped by the GitHub Actions timeout after the boot markers. Its timeout termination message is expected.
 
 ## Roadmap
 
-- 0.0.5 — Kernel heap allocator
-- 0.0.6 — AArch64 interrupts and hardware timer
 - 0.0.7 — Task scheduler and multitasking
 - 0.0.8 — System calls and user/kernel separation
 
-These are planned milestones, not features already present in this build.
-
-## Source policy
-
-The project is proprietary. Review every future third-party dependency and its
-license before incorporating it into a closed-source distribution.
+These are planned milestones, not implemented features in 0.0.6.
