@@ -38,7 +38,7 @@ jobs:
           set -euo pipefail
           mkdir -p build-output
           set +e
-          timeout 8s qemu-system-aarch64 \
+          timeout 12s qemu-system-aarch64 \
             -machine virt \
             -cpu cortex-a57 \
             -m 512M \
@@ -69,7 +69,14 @@ jobs:
           grep -Fq "[ OK ] GICv2 interrupt controller initialized" build-output/boot.log
           grep -Fq "[ OK ] ARM generic physical timer started" build-output/boot.log
           grep -Fq "[ OK ] IRQ exceptions enabled" build-output/boot.log
-          grep -Fq "[ OK ] Timer interrupt handler fired" build-output/boot.log
+          grep -Fq "[ OK ] Three kernel task contexts initialized" build-output/boot.log
+          grep -Fq "[ OK ] Independent task stacks allocated" build-output/boot.log
+          grep -Fq "[ OK ] ARM generic physical timer configured (100 Hz)" build-output/boot.log
+          grep -Fq "[ OK ] Preemptive round-robin scheduler starting" build-output/boot.log
+          grep -Fq "[ OK ] Timer IRQ preempted running kernel tasks" build-output/boot.log
+          grep -Fq "[ OK ] Round-robin context switching passed" build-output/boot.log
+          grep -Fq "[ OK ] Task A executed" build-output/boot.log
+          grep -Fq "[ OK ] Task B executed" build-output/boot.log
           grep -Fq "PARAGONOS KERNEL INITIALIZED" build-output/boot.log
 
       - name: Stage build outputs
@@ -80,7 +87,7 @@ jobs:
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-0.0.6
+          name: paragonos-0.0.7
           path: build-output/
           if-no-files-found: error
           retention-days: 14
