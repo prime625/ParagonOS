@@ -32,6 +32,16 @@ static mut L1_TABLE: PageTable = PageTable([0; ENTRIES]);
 static mut L2_LOW_TABLE: PageTable = PageTable([0; ENTRIES]);
 static mut L2_RAM_TABLE: PageTable = PageTable([0; ENTRIES]);
 
+// 0.0.9 protection experiment: replace the final 2 MiB RAM block with a
+// level-3 table. Only two 4 KiB pages are mapped in this otherwise-unused
+// virtual window, allowing us to validate page-level AP/XN descriptors
+// without disturbing the kernel's active code, stacks, or data.
+static mut PROTECTION_L3_TABLE: PageTable = PageTable([0; ENTRIES]);
+
+pub const PROTECTION_USER_VA: usize = 0x5FE0_0000;
+pub const PROTECTION_KERNEL_VA: usize = 0x5FE0_1000;
+const PROTECTION_BLOCK_INDEX: usize = 255;
+
 // One bit per physical frame: 1 = reserved/allocated, 0 = available.
 static mut FRAME_BITMAP: [u64; BITMAP_WORDS] = [u64::MAX; BITMAP_WORDS];
 static BITMAP_LOCK: AtomicBool = AtomicBool::new(false);
@@ -246,6 +256,92 @@ fn device_block_descriptor(address: usize) -> u64 {
         // AttrIdx 1: Device-nGnRnE memory.
 }
 
+/// Build an AArch64 level-3 page descriptor for normal cacheable RAM.
+///
+/// AP[1:0] = 01: EL1 and EL0 read/write.
+/// AP[1:0] = 00: EL1 read/write, EL0 no access.
+/// PXN and UXN are both set because these are data pages.
+#[inline]
+fn normal_page_descriptor(address: usize, user_accessible: bool) -> u64 {
+    let ap = if user_accessible { 0b01u64 } else { 0b00u64 };
+    (address as u64 & 0x0000_FFFF_FFFF_F000)
+        | 0b11                         // Valid, page descriptor.
+        | (ap << 6)                    // AP[1:0].
+        | (0b11 << 8)                  // Inner-shareable.
+        | (1 << 10)                    // Access flag.
+        | (1 << 11)                    // Non-global.
+        | (1 << 53)                    // PXN: privileged execute-never.
+        | (1 << 54)                    // UXN: unprivileged execute-never.
+}
+
+/// Replace the final 2 MiB identity-mapped RAM block with a page table and
+/// install one EL0-accessible data page plus one kernel-only data page.
+///
+/// This is a mapping/permission foundation test, not yet a separate process
+/// address space. The rest of the kernel still uses its original identity map.
+pub unsafe fn install_protection_test_mappings(
+    user_frame: usize,
+    kernel_frame: usize,
+) -> bool {
+    if user_frame % FRAME_SIZE != 0 || kernel_frame % FRAME_SIZE != 0 {
+        return false;
+    }
+    if user_frame < RAM_BASE || user_frame >= RAM_END
+        || kernel_frame < RAM_BASE || kernel_frame >= RAM_END
+        || user_frame == kernel_frame
+    {
+        return false;
+    }
+
+    let l3 = addr_of_mut!(PROTECTION_L3_TABLE.0) as *mut u64;
+    for index in 0..ENTRIES {
+        write_volatile(l3.add(index), 0);
+    }
+
+    // VA 0x5FE00000: EL0/EL1 RW, never executable.
+    write_volatile(l3, normal_page_descriptor(user_frame, true));
+    // VA 0x5FE01000: EL1-only RW, EL0 inaccessible, never executable.
+    write_volatile(l3.add(1), normal_page_descriptor(kernel_frame, false));
+
+    let l2_ram = addr_of_mut!(L2_RAM_TABLE.0) as *mut u64;
+    write_volatile(
+        l2_ram.add(PROTECTION_BLOCK_INDEX),
+        table_descriptor(addr_of_mut!(PROTECTION_L3_TABLE.0) as usize),
+    );
+
+    core::arch::asm!(
+        "dsb ishst",
+        "tlbi vmalle1",
+        "dsb ish",
+        "isb",
+        options(nostack, preserves_flags)
+    );
+    true
+}
+
+/// Verify the two test mappings and their architectural permission fields.
+pub unsafe fn protection_test_mappings_valid(
+    user_frame: usize,
+    kernel_frame: usize,
+) -> bool {
+    let l3 = addr_of_mut!(PROTECTION_L3_TABLE.0) as *mut u64;
+    let user = core::ptr::read_volatile(l3);
+    let kernel = core::ptr::read_volatile(l3.add(1));
+
+    let address_mask = 0x0000_FFFF_FFFF_F000u64;
+    let ap_mask = 0b11u64 << 6;
+    let xn_mask = (1u64 << 53) | (1u64 << 54);
+
+    (user & address_mask) == user_frame as u64
+        && (kernel & address_mask) == kernel_frame as u64
+        && (user & 0b11) == 0b11
+        && (kernel & 0b11) == 0b11
+        && (user & ap_mask) == (0b01u64 << 6)
+        && (kernel & ap_mask) == 0
+        && (user & xn_mask) == xn_mask
+        && (kernel & xn_mask) == xn_mask
+}
+
 /// Build the fixed identity map used during early QEMU boot.
 pub unsafe fn init_identity_map() {
     let l1 = addr_of_mut!(L1_TABLE.0) as *mut u64;
@@ -272,10 +368,16 @@ pub unsafe fn init_identity_map() {
         device_block_descriptor(uart_l2_index * BLOCK_SIZE),
     );
 
-    // Map all 512 MiB RAM as 256 level-2 blocks.
+    // Map RAM as 2 MiB blocks, except the final block. That final block
+    // receives a level-3 table for the 0.0.9 page-permission experiment.
     for index in 0..256 {
         let address = RAM_BASE + index * BLOCK_SIZE;
-        write_volatile(l2_ram.add(index), normal_block_descriptor(address));
+        if index == PROTECTION_BLOCK_INDEX {
+            let l3 = addr_of_mut!(PROTECTION_L3_TABLE.0) as usize;
+            write_volatile(l2_ram.add(index), table_descriptor(l3));
+        } else {
+            write_volatile(l2_ram.add(index), normal_block_descriptor(address));
+        }
     }
 }
 
