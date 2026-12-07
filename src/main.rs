@@ -6,6 +6,7 @@ use core::ptr::{read_volatile, write_volatile};
 
 mod memory;
 mod heap;
+mod timer;
 
 core::arch::global_asm!(include_str!("boot.s"));
 core::arch::global_asm!(include_str!("vectors.s"));
@@ -95,7 +96,7 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.0.5\n");
+    uart.write_str("Version: 0.0.6\n");
     uart.write_str("--------------------------------\n");
     uart.write_str("[ OK ] ARM64 entry point reached\n");
     uart.write_str("[ OK ] Stack and BSS initialized\n");
@@ -268,8 +269,39 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_dec(heap::free_bytes());
     uart.write_str("\n");
 
+    // Configure the QEMU virt GICv2 CPU/distributor interfaces and the
+    // AArch64 EL1 physical timer. IRQs remain masked until start().
+    if !timer::init_controller() {
+        uart.write_str("[FAIL] GIC interrupt controller initialization failed\n");
+        halt();
+    }
+    uart.write_str("[ OK ] GICv2 interrupt controller initialized\n");
+
+    if !timer::start() {
+        uart.write_str("[FAIL] ARM generic physical timer initialization failed\n");
+        halt();
+    }
+    uart.write_str("[ OK ] ARM generic physical timer started\n");
+    uart.write_str("[ OK ] IRQ exceptions enabled\n");
+
+    // Wait for real hardware timer IRQs. The interrupt handler rearms the
+    // timer and increments an atomic tick counter without printing in IRQ context.
+    while timer::ticks() < 3 {
+        unsafe { core::arch::asm!("wfi", options(nomem, nostack, preserves_flags)); }
+    }
+    timer::stop();
+    uart.write_str("[ OK ] Timer interrupt handler fired\n");
+    uart.write_str("Timer ticks received: ");
+    uart.write_dec(timer::ticks() as usize);
+    uart.write_str("\n");
+
     uart.write_str("\nPARAGONOS KERNEL INITIALIZED\nSystem is running.\n");
     halt()
+}
+
+#[no_mangle]
+pub extern "C" fn irq_handler() {
+    timer::handle_irq();
 }
 
 #[no_mangle]
