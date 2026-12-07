@@ -38,6 +38,25 @@ static mut L2_RAM_TABLE: PageTable = PageTable([0; ENTRIES]);
 // without disturbing the kernel's active code, stacks, or data.
 static mut PROTECTION_L3_TABLE: PageTable = PageTable([0; ENTRIES]);
 
+/// Independent TTBR0 table sets for the first two process address spaces.
+/// L1 and L2 tables are private; leaf physical mappings are cloned initially.
+#[repr(C, align(4096))]
+struct AddressSpaceTables {
+    l1: PageTable,
+    l2_low: PageTable,
+    l2_ram: PageTable,
+}
+static mut PROCESS_A_TABLES: AddressSpaceTables = AddressSpaceTables {
+    l1: PageTable([0; ENTRIES]),
+    l2_low: PageTable([0; ENTRIES]),
+    l2_ram: PageTable([0; ENTRIES]),
+};
+static mut PROCESS_B_TABLES: AddressSpaceTables = AddressSpaceTables {
+    l1: PageTable([0; ENTRIES]),
+    l2_low: PageTable([0; ENTRIES]),
+    l2_ram: PageTable([0; ENTRIES]),
+};
+
 pub const PROTECTION_USER_VA: usize = 0x5FE0_0000;
 pub const PROTECTION_KERNEL_VA: usize = 0x5FE0_1000;
 const PROTECTION_BLOCK_INDEX: usize = 255;
@@ -340,6 +359,69 @@ pub unsafe fn protection_test_mappings_valid(
         && (kernel & ap_mask) == 0
         && (user & xn_mask) == xn_mask
         && (kernel & xn_mask) == xn_mask
+}
+
+/// Clone bootstrap mappings into a private L1/L2 table set.
+unsafe fn clone_bootstrap_tables(target: *mut AddressSpaceTables) -> usize {
+    let target_ref = &mut *target;
+    let source_l1 = addr_of_mut!(L1_TABLE.0) as *const u64;
+    let source_low = addr_of_mut!(L2_LOW_TABLE.0) as *const u64;
+    let source_ram = addr_of_mut!(L2_RAM_TABLE.0) as *const u64;
+
+    for i in 0..ENTRIES {
+        target_ref.l2_low.0[i] = core::ptr::read_volatile(source_low.add(i));
+        target_ref.l2_ram.0[i] = core::ptr::read_volatile(source_ram.add(i));
+    }
+    target_ref.l1.0[0] = table_descriptor(addr_of_mut!(target_ref.l2_low.0) as usize);
+    target_ref.l1.0[1] = table_descriptor(addr_of_mut!(target_ref.l2_ram.0) as usize);
+
+    for i in 2..ENTRIES {
+        target_ref.l1.0[i] = core::ptr::read_volatile(source_l1.add(i));
+    }
+    addr_of_mut!(target_ref.l1.0) as usize
+}
+
+/// Create two distinct process roots. Leaf mappings are still shared.
+pub unsafe fn init_process_address_spaces() -> Option<(usize, usize)> {
+    let a = clone_bootstrap_tables(addr_of_mut!(PROCESS_A_TABLES));
+    let b = clone_bootstrap_tables(addr_of_mut!(PROCESS_B_TABLES));
+    if a == 0 || b == 0 || a == b || a % FRAME_SIZE != 0 || b % FRAME_SIZE != 0 {
+        None
+    } else {
+        Some((a, b))
+    }
+}
+
+/// Switch TTBR0_EL1 to a valid aligned root and invalidate cached translations.
+pub unsafe fn switch_address_space(root: usize) -> bool {
+    if root == 0 || root % FRAME_SIZE != 0 {
+        return false;
+    }
+    core::arch::asm!(
+        "dsb ishst",
+        "msr TTBR0_EL1, {root}",
+        "isb",
+        "tlbi vmalle1",
+        "dsb ish",
+        "isb",
+        root = in(reg) root as u64,
+        options(nostack, preserves_flags)
+    );
+    true
+}
+
+/// Return the bootstrap kernel page-table root.
+pub unsafe fn bootstrap_address_space_root() -> usize {
+    addr_of_mut!(L1_TABLE.0) as usize
+}
+
+/// Read the currently installed TTBR0_EL1 root.
+pub fn current_address_space_root() -> usize {
+    let root: u64;
+    unsafe {
+        core::arch::asm!("mrs {0}, TTBR0_EL1", out(reg) root, options(nomem, nostack, preserves_flags));
+    }
+    (root as usize) & 0x0000_FFFF_FFFF_F000
 }
 
 /// Build the fixed identity map used during early QEMU boot.
