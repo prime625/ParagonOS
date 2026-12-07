@@ -98,7 +98,7 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.0.8\n");
+    uart.write_str("Version: 0.0.9\n");
     uart.write_str("--------------------------------\n");
     uart.write_str("[ OK ] ARM64 entry point reached\n");
     uart.write_str("[ OK ] Stack and BSS initialized\n");
@@ -194,6 +194,56 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("Free frames after test: ");
     uart.write_dec(memory::free_frame_count());
     uart.write_str("\n");
+
+    // 0.0.9: install and inspect real 4 KiB page descriptors in a dedicated
+    // 2 MiB virtual window that is not used by the running kernel.
+    let user_test_frame = match memory::allocate_frame() {
+        Some(frame) => frame,
+        None => {
+            uart.write_str("[FAIL] User protection test frame allocation failed\n");
+            halt();
+        }
+    };
+    let kernel_test_frame = match memory::allocate_frame() {
+        Some(frame) => frame,
+        None => {
+            uart.write_str("[FAIL] Kernel protection test frame allocation failed\n");
+            halt();
+        }
+    };
+
+    if !unsafe {
+        memory::install_protection_test_mappings(user_test_frame, kernel_test_frame)
+    } {
+        uart.write_str("[FAIL] Page-granular protection mappings failed\n");
+        halt();
+    }
+
+    if !unsafe {
+        memory::protection_test_mappings_valid(user_test_frame, kernel_test_frame)
+    } {
+        uart.write_str("[FAIL] User/kernel page permission descriptor test failed\n");
+        halt();
+    }
+
+    unsafe {
+        let user_page = memory::PROTECTION_USER_VA as *mut u64;
+        let kernel_page = memory::PROTECTION_KERNEL_VA as *mut u64;
+        core::ptr::write_volatile(user_page, 0x5041_5241_474F_4E4F);
+        core::ptr::write_volatile(kernel_page, 0x4B45_524E_454C_3039);
+        if core::ptr::read_volatile(user_page) != 0x5041_5241_474F_4E4F
+            || core::ptr::read_volatile(kernel_page) != 0x4B45_524E_454C_3039
+        {
+            uart.write_str("[FAIL] Page-granular mapping data test failed\n");
+            halt();
+        }
+    }
+
+    uart.write_str("[ OK ] 4 KiB page-granular mapping installed\n");
+    uart.write_str("[ OK ] EL0-accessible page descriptor verified\n");
+    uart.write_str("[ OK ] Kernel-only page descriptor verified\n");
+    uart.write_str("[ OK ] User/kernel page execute-never permissions verified\n");
+    uart.write_str("[ OK ] Page mapping read/write test passed\n");
 
     // Initialize and exercise the fixed-region kernel heap.
     if !heap::init() {
