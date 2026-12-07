@@ -1,0 +1,136 @@
+//! AArch64 EL1 physical timer and QEMU virt GICv2 interrupt support.
+//!
+//! This implementation targets QEMU `virt` using its GICv2-compatible
+//! distributor and CPU interface. The ARM physical timer is PPI interrupt 30.
+//! It is not yet a portable interrupt-controller abstraction for real boards.
+
+use core::ptr::{read_volatile, write_volatile};
+use core::sync::atomic::{AtomicU64, Ordering};
+
+const GICD_BASE: usize = 0x0800_0000;
+const GICC_BASE: usize = 0x0801_0000;
+const GICD_CTLR: usize = GICD_BASE;
+const GICD_ISENABLER0: usize = GICD_BASE + 0x100;
+const GICC_CTLR: usize = GICC_BASE;
+const GICC_PMR: usize = GICC_BASE + 0x04;
+const GICC_IAR: usize = GICC_BASE + 0x0C;
+const GICC_EOIR: usize = GICC_BASE + 0x10;
+
+const PHYSICAL_TIMER_IRQ: u32 = 30;
+const TICKS_PER_SECOND: u64 = 100;
+
+static TIMER_FREQUENCY: AtomicU64 = AtomicU64::new(0);
+static TIMER_INTERVAL: AtomicU64 = AtomicU64::new(0);
+static TICK_COUNT: AtomicU64 = AtomicU64::new(0);
+
+#[inline]
+unsafe fn mmio_read(address: usize) -> u32 {
+    read_volatile(address as *const u32)
+}
+
+#[inline]
+unsafe fn mmio_write(address: usize, value: u32) {
+    write_volatile(address as *mut u32, value);
+}
+
+/// Configure the QEMU virt GICv2 distributor and CPU interface.
+/// Call while IRQ exceptions are masked.
+pub fn init_controller() -> bool {
+    unsafe {
+        // Disable both interfaces while configuring them.
+        mmio_write(GICC_CTLR, 0);
+        mmio_write(GICD_CTLR, 0);
+
+        // Set the CPU priority mask to accept all interrupt priorities.
+        mmio_write(GICC_PMR, 0xFF);
+
+        // Enable the physical timer PPI (interrupt ID 30).
+        mmio_write(GICD_ISENABLER0, 1u32 << PHYSICAL_TIMER_IRQ);
+
+        // Enable distributor and CPU interface.
+        mmio_write(GICD_CTLR, 1);
+        mmio_write(GICC_CTLR, 1);
+        core::arch::asm!("dsb sy", "isb", options(nostack, preserves_flags));
+
+        (mmio_read(GICD_CTLR) & 1) != 0 && (mmio_read(GICC_CTLR) & 1) != 0
+    }
+}
+
+/// Start the EL1 physical timer at 100 Hz and unmask IRQ exceptions.
+pub fn start() -> bool {
+    let frequency: u64;
+    unsafe {
+        core::arch::asm!("mrs {0}, CNTFRQ_EL0", out(reg) frequency, options(nomem, nostack, preserves_flags));
+    }
+    if frequency == 0 {
+        return false;
+    }
+
+    let interval = (frequency / TICKS_PER_SECOND).max(1);
+    TIMER_FREQUENCY.store(frequency, Ordering::Release);
+    TIMER_INTERVAL.store(interval, Ordering::Release);
+    TICK_COUNT.store(0, Ordering::Release);
+
+    unsafe {
+        // Disable, set the first deadline, then enable the physical timer.
+        core::arch::asm!(
+            "msr CNTP_CTL_EL0, xzr",
+            "msr CNTP_TVAL_EL0, {interval}",
+            "msr CNTP_CTL_EL0, {enable}",
+            "isb",
+            interval = in(reg) interval,
+            enable = in(reg) 1u64,
+            options(nostack, preserves_flags)
+        );
+        core::arch::asm!("dsb sy", "isb", options(nostack, preserves_flags));
+        // DAIF bit 7 masks IRQ. Clear only that bit; leave FIQ/SError masked.
+        core::arch::asm!("msr daifclr, #2", options(nomem, nostack, preserves_flags));
+    }
+    true
+}
+
+/// Stop the physical timer and mask IRQ exceptions again.
+pub fn stop() {
+    unsafe {
+        core::arch::asm!(
+            "msr daifset, #2",
+            "msr CNTP_CTL_EL0, xzr",
+            "isb",
+            options(nostack, preserves_flags)
+        );
+    }
+}
+
+/// Current number of physical timer interrupts received.
+pub fn ticks() -> u64 {
+    TICK_COUNT.load(Ordering::Acquire)
+}
+
+/// Called from the assembly IRQ entry after it saves the interrupted context.
+/// The handler acknowledges the GIC interrupt, rearms the timer, and EOIs it.
+pub fn handle_irq() {
+    let interrupt_id: u32;
+    unsafe {
+        interrupt_id = mmio_read(GICC_IAR) & 0x3FF;
+        if interrupt_id == 1023 {
+            return; // GIC spurious interrupt; no EOI is required.
+        }
+
+        if interrupt_id == PHYSICAL_TIMER_IRQ {
+            let interval = TIMER_INTERVAL.load(Ordering::Acquire);
+            if interval != 0 {
+                core::arch::asm!(
+                    "msr CNTP_TVAL_EL0, {interval}",
+                    "isb",
+                    interval = in(reg) interval,
+                    options(nostack, preserves_flags)
+                );
+            }
+            TICK_COUNT.fetch_add(1, Ordering::AcqRel);
+        }
+
+        // Complete this interrupt at the GIC CPU interface.
+        mmio_write(GICC_EOIR, interrupt_id);
+        core::arch::asm!("dsb sy", options(nostack, preserves_flags));
+    }
+}
