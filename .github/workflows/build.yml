@@ -54,11 +54,16 @@ jobs:
           echo "QEMU observation-window exit status: $qemu_status"
 
           required_markers=(
-            "Version: 0.0.8"
+            "Version: 0.0.9"
             "[ OK ] MMU enabled at EL1"
             "[ OK ] Frame allocation test passed"
             "[ OK ] Frame deallocation test passed"
             "[ OK ] Frame reuse test passed"
+            "[ OK ] 4 KiB page-granular mapping installed"
+            "[ OK ] EL0-accessible page descriptor verified"
+            "[ OK ] Kernel-only page descriptor verified"
+            "[ OK ] User/kernel page execute-never permissions verified"
+            "[ OK ] Page mapping read/write test passed"
             "[ OK ] Kernel heap initialized (64 KiB fixed region)"
             "[ OK ] Kernel heap alignment test passed"
             "[ OK ] Kernel heap data integrity test passed"
@@ -95,7 +100,7 @@ jobs:
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-0.0.8
+          name: paragonos-0.0.9
           path: build-output/
           if-no-files-found: error
           retention-days: 14
