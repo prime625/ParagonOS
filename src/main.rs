@@ -98,7 +98,7 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.0.9\n");
+    uart.write_str("Version: 0.1.0\n");
     uart.write_str("--------------------------------\n");
     uart.write_str("[ OK ] ARM64 entry point reached\n");
     uart.write_str("[ OK ] Stack and BSS initialized\n");
@@ -244,6 +244,48 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("[ OK ] Kernel-only page descriptor verified\n");
     uart.write_str("[ OK ] User/kernel page execute-never permissions verified\n");
     uart.write_str("[ OK ] Page mapping read/write test passed\n");
+
+    // 0.1.0: create and switch between two distinct process page-table roots.
+    let (process_a_root, process_b_root) = match unsafe {
+        memory::init_process_address_spaces()
+    } {
+        Some(roots) => roots,
+        None => {
+            uart.write_str("[FAIL] Process address-space creation failed\n");
+            halt();
+        }
+    };
+    if process_a_root == process_b_root {
+        uart.write_str("[FAIL] Process address-space roots are not independent\n");
+        halt();
+    }
+    uart.write_str("[ OK ] Two independent process page-table roots created\n");
+
+    if !unsafe { memory::switch_address_space(process_a_root) }
+        || memory::current_address_space_root() != process_a_root
+    {
+        uart.write_str("[FAIL] Process A address-space switch failed\n");
+        halt();
+    }
+    uart.write_str("[ OK ] Process A TTBR0 address-space switch passed\n");
+
+    if !unsafe { memory::switch_address_space(process_b_root) }
+        || memory::current_address_space_root() != process_b_root
+    {
+        uart.write_str("[FAIL] Process B address-space switch failed\n");
+        halt();
+    }
+    uart.write_str("[ OK ] Process B TTBR0 address-space switch passed\n");
+
+    let kernel_root = unsafe { memory::bootstrap_address_space_root() };
+    if !unsafe { memory::switch_address_space(kernel_root) }
+        || memory::current_address_space_root() != kernel_root
+    {
+        uart.write_str("[FAIL] Kernel address-space restore failed\n");
+        halt();
+    }
+    uart.write_str("[ OK ] Kernel address-space restored\n");
+    uart.write_str("[ OK ] Address-space switching test passed\n");
 
     // Initialize and exercise the fixed-region kernel heap.
     if !heap::init() {
