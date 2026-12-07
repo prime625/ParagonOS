@@ -1,87 +1,50 @@
-# ParagonOS 0.0.7 — Kernel Task Scheduler
+# ParagonOS 0.0.8 — System Calls & EL0 Privilege Transition
 
-ParagonOS is a proprietary, mobile-first AArch64 operating-system research
-project. Version 0.0.7 builds on the verified 0.0.4 physical frame allocator,
-0.0.5 kernel heap, and 0.0.6 GICv2/ARM Generic Timer interrupt path.
+This incremental milestone builds on the 0.0.7 scheduler foundation.
 
-## What's new in 0.0.7
+## What's new
+- Lower-EL AArch64 synchronous exception vector for SVC.
+- Saved exception context and Rust syscall dispatcher.
+- Minimal syscall ABI: x8 = syscall number, x0 = argument/result.
+- SYS_PING and SYS_EXIT.
+- EL0 entry through ERET with a dedicated user stack.
+- Controlled return to the EL1 caller through SYS_EXIT.
+- Lower-EL IRQ vector routed through the IRQ context-save path.
+- CI checks now match the actual boot output instead of stale 0.0.6 markers.
 
-- Adds three fixed kernel task control blocks (TCBs).
-- Gives each task an independent 16 KiB EL1 stack.
-- Adds initial CPU contexts for newly created tasks.
-- Extends the IRQ frame to preserve x0-x30, ELR_EL1, and SPSR_EL1.
-- Adds an assembly context restore path for first task launch.
-- Uses the 100 Hz ARM Generic Timer interrupt for preemptive round-robin
-  task switching.
-- Adds READY/RUNNING task states and a context-switch counter.
-- Boot-tests two worker tasks and a scheduled monitor task.
+## Critical security limitation
+This is an EL0 privilege-transition and syscall-dispatch foundation, NOT
+complete user/kernel memory isolation. The current early identity map uses
+coarse 2 MiB RAM blocks. To execute the EL0 test program, UXN is cleared for
+RAM blocks; existing AP attributes also allow EL0 data access. Therefore EL0
+can still access kernel RAM and execute mapped RAM. Do not run untrusted code.
 
-## Scheduler design and current scope
+A later memory-protection milestone must add page-granular mappings, separate
+user/kernel regions, user-accessible code/data pages, privileged kernel pages,
+and guarded user/kernel stacks before claiming process isolation.
 
-This is an early single-core, kernel-only scheduler for QEMU `virt`. It uses
-three statically allocated tasks and fixed 16 KiB stacks. On each physical
-timer IRQ, the assembly entry saves the interrupted CPU context, the Rust IRQ
-handler acknowledges the GIC interrupt, and the scheduler selects the next
-READY task. The assembly epilogue restores that task's registers and exception
-return state.
+## Syscall ABI
+- x8 = 0: SYS_PING; returns 0x50415241 in x0.
+- x8 = 1: SYS_EXIT; x0 = 1 marks success and returns to EL1; x0 = 0 fails.
+- SVC #0 enters the dispatcher.
+- Unknown syscall numbers return -38 (-ENOSYS).
 
-The timer is armed while IRQs remain masked. The first task context restore
-unmasks IRQ only after the CPU has switched to a dedicated task stack. This
-avoids taking the first scheduler interrupt on the boot stack.
-
-The scheduler is not yet a general process manager. It does not provide task
-creation from arbitrary runtime code, blocking/wakeup queues, priorities,
-SMP, userspace, process address spaces, or synchronization primitives for
-concurrent tasks. The kernel heap is not yet used for dynamic TCB allocation.
-
-## Expected boot output
-
-The successful boot log should include these markers:
-
+## Expected new boot markers
 ```text
-[ OK ] Physical frame allocator initialized
-[ OK ] MMU enabled at EL1
-[ OK ] Kernel heap initialized (64 KiB fixed region)
-[ OK ] GICv2 interrupt controller initialized
-[ OK ] Three kernel task contexts initialized
-[ OK ] Independent task stacks allocated
-[ OK ] ARM generic physical timer configured (100 Hz)
-[ OK ] Preemptive round-robin scheduler starting
-[ OK ] Timer IRQ preempted running kernel tasks
-[ OK ] Round-robin context switching passed
-[ OK ] Task A executed
-[ OK ] Task B executed
-
-PARAGONOS KERNEL INITIALIZED
-System is running.
+[ OK ] EL0 user stack prepared
+[ OK ] EL0 user mode entered
+[ OK ] SVC syscall dispatcher responded
+[ OK ] User task returned to EL1 via exit syscall
+[ OK ] User/kernel privilege transition test passed
 ```
 
-QEMU is intentionally stopped by the workflow timeout after the boot markers.
-That timeout termination is expected and is not itself a kernel failure.
+## Current limitations
+- QEMU virt / Cortex-A57 / 512 MiB target only.
+- No page-granular address spaces or memory isolation.
+- No syscall pointer validation, process loader, file descriptors, or dynamic
+  process creation.
+- User task scheduling is not integrated with the fixed kernel-task scheduler.
+- No SMP or physical-phone boot support.
 
-## Platform limitations
-
-- Target: QEMU `virt`, AArch64, Cortex-A57, 512 MiB RAM.
-- Interrupt controller: QEMU virt GICv2 memory map.
-- Timer: EL1 physical timer, PPI interrupt ID 30.
-- The implementation is single-core and does not yet support real phones.
-- Real hardware requires a compatible boot chain, device tree, memory map,
-  interrupt-controller description, and device-specific drivers.
-- IRQ handling currently assumes the timer is the only enabled interrupt
-  source used by the scheduler test.
-
-## Roadmap
-
-- 0.0.4 — Physical frame allocator and MMU
-- 0.0.5 — Kernel heap allocator
-- 0.0.6 — AArch64 interrupts and hardware timer
-- 0.0.7 — Task scheduler and multitasking
-- 0.0.8 — System calls and user/kernel separation
-
-These milestones describe the planned development sequence; later features
-are not implied to be implemented yet.
-
-## Source policy
-
-The project is proprietary. Review third-party dependency licenses before
-incorporating external code into a closed-source distribution.
+The CI workflow evaluates captured boot markers. QEMU's timeout shutdown is
+expected and its exit status is not treated as the kernel test result.
