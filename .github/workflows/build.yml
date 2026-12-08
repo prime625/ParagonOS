@@ -54,7 +54,7 @@ jobs:
           echo "QEMU observation-window exit status: $qemu_status"
 
           required_markers=(
-            "Version: 0.1.9"
+            "Version: 0.2.0"
             "[ OK ] MMU enabled at EL1"
             "[ OK ] Frame allocation test passed"
             "[ OK ] Frame deallocation test passed"
@@ -69,6 +69,11 @@ jobs:
             "[ OK ] Process B TTBR0 address-space switch passed"
             "[ OK ] Kernel address-space restored"
             "[ OK ] Address-space switching test passed"
+            "[ OK ] Process manager initialized (8 fixed process slots)"
+            "[ OK ] Process IDs and parent-child relationship passed"
+            "[ OK ] Process lifecycle transitions passed"
+            "[ OK ] Process exit status and wait passed"
+            "[ OK ] Process reaping and stale-ID rejection passed"
             "[ OK ] Kernel heap initialized (64 KiB fixed region)"
             "[ OK ] Kernel heap alignment test passed"
             "[ OK ] Kernel heap data integrity test passed"
@@ -126,7 +131,7 @@ jobs:
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-0.1.9
+          name: paragonos-0.2.0
           path: build-output/
           if-no-files-found: error
           retention-days: 14
