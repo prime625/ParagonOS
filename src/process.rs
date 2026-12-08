@@ -145,6 +145,32 @@ pub fn mark_running(id: ProcessId) -> Result<(), ProcessError> {
     transition(id, ProcessState::Ready, ProcessState::Running)
 }
 
+/// Scheduler-only lifecycle update. A bound process may move between Ready
+/// and Running as its associated task is selected or preempted.
+pub fn set_scheduled_state(id: ProcessId, next: ProcessState) -> Result<(), ProcessError> {
+    if next != ProcessState::Ready && next != ProcessState::Running {
+        return Err(ProcessError::InvalidTransition);
+    }
+    let daif = disable_irq();
+    let result = unsafe {
+        match find_slot(id) {
+            None => Err(ProcessError::InvalidId),
+            Some(slot) => {
+                let records = addr_of_mut!(PROCESSES) as *mut ProcessRecord;
+                let record = &mut *records.add(slot);
+                if record.state != ProcessState::Ready && record.state != ProcessState::Running {
+                    Err(ProcessError::InvalidTransition)
+                } else {
+                    record.state = next;
+                    Ok(())
+                }
+            }
+        }
+    };
+    restore_daif(daif);
+    result
+}
+
 fn transition(id: ProcessId, expected: ProcessState, next: ProcessState) -> Result<(), ProcessError> {
     let daif = disable_irq();
     let result = unsafe {
