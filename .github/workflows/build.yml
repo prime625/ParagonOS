@@ -54,7 +54,7 @@ jobs:
           echo "QEMU observation-window exit status: $qemu_status"
 
           required_markers=(
-            "Version: 0.1.7"
+            "Version: 0.1.8"
             "[ OK ] MMU enabled at EL1"
             "[ OK ] Frame allocation test passed"
             "[ OK ] Frame deallocation test passed"
@@ -94,6 +94,12 @@ jobs:
             "[ OK ] IPC message queued for blocked task"
             "[ OK ] Blocking IPC receive woke successfully"
             "[ OK ] IPC message payload validated"
+            "[ OK ] Mutex contention blocked and resumed waiter"
+            "[ OK ] Mutex protected shared data"
+            "[ OK ] Recursive mutex acquisition rejected"
+            "[ OK ] Semaphore blocked and woke waiting task"
+            "[ OK ] Semaphore maximum count enforced"
+            "[ OK ] Wait queue wakeup path passed"
             "[ OK ] EL0 user stack prepared"
             "[ OK ] EL0 user mode entered"
             "[ OK ] SVC syscall dispatcher responded"
@@ -116,7 +122,7 @@ jobs:
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-0.1.7
+          name: paragonos-0.1.8
           path: build-output/
           if-no-files-found: error
           retention-days: 14
