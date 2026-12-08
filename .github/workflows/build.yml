@@ -81,6 +81,7 @@ jobs:
             "[ OK ] Preemptive round-robin scheduler starting"
             "[ OK ] Timer IRQ preempted running kernel tasks"
             "[ OK ] Round-robin context switching passed"
+            "[ OK ] Per-task scheduler accounting passed"
             "[ OK ] Task A executed"
             "[ OK ] Task B executed"
             "[ OK ] EL0 user stack prepared"
