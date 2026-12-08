@@ -501,6 +501,43 @@ extern "C" fn scheduler_monitor() -> ! {
             uart.write_dec(DYNAMIC_TASK_RUNS.load(core::sync::atomic::Ordering::Acquire));
             uart.write_str(" reused=");
             uart.write_dec(scheduler::reused_task_slots() as usize);
+            uart.write_str("\n[MONDBG] task_ticks(A/B/M)=");
+            uart.write_dec(scheduler::task_ticks(0).unwrap_or(0) as usize);
+            uart.write_byte(b'/');
+            uart.write_dec(scheduler::task_ticks(1).unwrap_or(0) as usize);
+            uart.write_byte(b'/');
+            uart.write_dec(scheduler::task_ticks(2).unwrap_or(0) as usize);
+            uart.write_str(" iterations(A/B)=");
+            uart.write_dec(TASK_A_ITERATIONS.load(core::sync::atomic::Ordering::Acquire) as usize);
+            uart.write_byte(b'/');
+            uart.write_dec(TASK_B_ITERATIONS.load(core::sync::atomic::Ordering::Acquire) as usize);
+            uart.write_str("\n[MONDBG] gates baseline/lifecycle/dynamic_exited/reuse_passed=");
+            uart.write_dec(SCHEDULER_BASELINE_PASSED.load(core::sync::atomic::Ordering::Acquire) as usize);
+            uart.write_byte(b'/');
+            uart.write_dec(TASK_LIFECYCLE_PASSED.load(core::sync::atomic::Ordering::Acquire) as usize);
+            let dbg_dynamic_id = DYNAMIC_TASK_ID.load(core::sync::atomic::Ordering::Acquire);
+            let dbg_dynamic_exited = dbg_dynamic_id != usize::MAX
+                && scheduler::task_state(dbg_dynamic_id) == Some(scheduler::TaskState::Exited)
+                && DYNAMIC_TASK_RAN.load(core::sync::atomic::Ordering::Acquire);
+            let dbg_reuse_passed = REUSE_TASK_PASSED.load(core::sync::atomic::Ordering::Acquire)
+                && DYNAMIC_TASK_RUNS.load(core::sync::atomic::Ordering::Acquire) >= 2;
+            uart.write_byte(b'/');
+            uart.write_dec(dbg_dynamic_exited as usize);
+            uart.write_byte(b'/');
+            uart.write_dec(dbg_reuse_passed as usize);
+            uart.write_str(" dynamic_id=");
+            uart.write_dec(dbg_dynamic_id);
+            uart.write_str(" dynamic_state=");
+            let dbg_dynamic_state = match scheduler::task_state(dbg_dynamic_id) {
+                Some(scheduler::TaskState::Ready) => 0,
+                Some(scheduler::TaskState::Running) => 1,
+                Some(scheduler::TaskState::Blocked) => 2,
+                Some(scheduler::TaskState::Exited) => 3,
+                _ => 4,
+            };
+            uart.write_dec(dbg_dynamic_state);
+            uart.write_str(" task_count=");
+            uart.write_dec(scheduler::task_count());
             uart.write_str("\n");
         }
         let a = TASK_A_ITERATIONS.load(core::sync::atomic::Ordering::Acquire);
