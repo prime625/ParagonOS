@@ -609,12 +609,35 @@ extern "C" fn scheduler_monitor() -> ! {
     }
 }
 
+static IRQ_DIAGNOSTIC_ONCE: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+
 #[no_mangle]
 pub extern "C" fn irq_handler(
     context: *mut scheduler::InterruptContext,
 ) -> *mut scheduler::InterruptContext {
-    if timer::handle_irq() {
-        scheduler::on_timer_tick(context)
+    let first_irq = !IRQ_DIAGNOSTIC_ONCE.swap(true, core::sync::atomic::Ordering::AcqRel);
+    if first_irq {
+        Uart.write_str("\n[IRQDBG] Rust IRQ handler entered\n");
+    }
+
+    let is_timer = timer::handle_irq();
+    if first_irq {
+        Uart.write_str("[IRQDBG] timer::handle_irq returned; interrupt ID=");
+        Uart.write_hex(timer::last_interrupt_id());
+        Uart.write_str(" timer=");
+        Uart.write_str(if is_timer { "true\n" } else { "false\n" });
+    }
+
+    if is_timer {
+        if first_irq {
+            Uart.write_str("[IRQDBG] scheduler dispatch begin\n");
+        }
+        let next = scheduler::on_timer_tick(context);
+        if first_irq {
+            Uart.write_str("[IRQDBG] scheduler dispatch returned\n");
+        }
+        next
     } else {
         context
     }
