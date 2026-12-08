@@ -206,6 +206,33 @@ pub fn block_current() {
     }
 }
 
+/// Atomically test a condition and block the current task if it is true.
+///
+/// The condition executes with local IRQs masked. This is intended for wait
+/// queues such as IPC: a receiver checks that its queue is empty and becomes
+/// BLOCKED in one critical section, preventing a lost wakeup between the check
+/// and the state transition. Returns true if the task blocked and later resumed.
+pub fn block_current_if(condition: impl FnOnce() -> bool) -> bool {
+    let daif = disable_irq();
+    let task_id = unsafe { CURRENT_TASK };
+    let mut blocked = false;
+    unsafe {
+        if ACTIVE && task_id < MAX_TASKS && (*addr_of_mut!(TASKS).cast::<TaskControlBlock>().add(task_id)).state == TaskState::Running {
+            if condition() {
+                (*addr_of_mut!(TASKS).cast::<TaskControlBlock>().add(task_id)).state = TaskState::Blocked;
+                blocked = true;
+            }
+        }
+    }
+    restore_daif(daif);
+    if blocked {
+        while task_state(task_id) != Some(TaskState::Running) {
+            core::hint::spin_loop();
+        }
+    }
+    blocked
+}
+
 /// Wake a blocked ordinary task. Returns false for invalid/non-blocked IDs.
 pub fn wake_task(task_id: usize) -> bool {
     if task_id >= MAX_TASKS { return false; }
@@ -282,6 +309,9 @@ pub fn create_task(entry: TaskEntry) -> Option<usize> {
                 }
             }
             if let Some((index, was_exited)) = reusable_slot {
+                // A reused task ID represents a new task: discard messages
+                // left in the previous occupant's IPC queue.
+                crate::ipc::reset_task_slot(index);
                 (*tasks.add(index)).context = build_context(index, entry);
                 (*tasks.add(index)).state = TaskState::Ready;
                 TASK_TICKS[index].store(0, Ordering::Release);
