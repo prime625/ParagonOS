@@ -58,3 +58,24 @@ scheduler, IPC, and synchronization foundations.
 The object manager is a kernel-side foundation only: this release does not yet
 expose object operations through EL0 syscalls, implement event signaling, or
 provide SMP-safe locking. The fixed tables are intentionally bounded.
+
+
+# ParagonOS 0.2.0 — Process Manager Foundation
+
+This milestone introduces a bounded process table above the existing memory
+and kernel-object foundations. It provides generation-tagged process IDs,
+parent/child relationships, address-space-root association, lifecycle state
+transitions, exit status retrieval, reaping, and stale-ID rejection after slot
+reuse. The table has eight fixed slots and uses local IRQ masking for the
+current single-core target.
+
+## Scope and limitations
+
+This is the process-management foundation, not yet a complete user-process
+implementation. The existing demonstration address-space roots are still
+clones of the bootstrap mappings; they are not secure per-process memory maps.
+Process records are not yet connected to scheduler contexts, EL0 entry/exit,
+per-process user stacks, or process-aware syscall dispatch. Do not run untrusted
+EL0 code or treat this milestone as a security boundary. The next milestone
+should implement private user mappings and scheduler/address-space switching
+together, before enabling general user processes.
