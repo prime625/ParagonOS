@@ -7,4 +7,8 @@ rustflags = [
     "-C", "link-arg=--gc-sections",
     "-C", "relocation-model=static",
     "-C", "code-model=small",
+    # The kernel does not yet save/restore FP/SIMD state across task switches.
+    # Prevent optimized memory operations from emitting instructions that trap
+    # while CPACR_EL1.FPEN is disabled.
+    "-C", "target-feature=-neon,-fp-armv8",
 ]
