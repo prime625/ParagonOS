@@ -10,6 +10,7 @@ mod timer;
 mod scheduler;
 mod syscall;
 mod ipc;
+mod sync;
 
 core::arch::global_asm!(include_str!("boot.s"));
 core::arch::global_asm!(include_str!("vectors.s"));
@@ -99,7 +100,7 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.1.7\n");
+    uart.write_str("Version: 0.1.8\n");
     uart.write_str("--------------------------------\n");
     uart.write_str("[ OK ] ARM64 entry point reached\n");
     uart.write_str("[ OK ] Stack and BSS initialized\n");
@@ -433,6 +434,20 @@ static IPC_MESSAGE_SEND_FAILED: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
 static IPC_TEST_PASSED: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
+static SYNC_MUTEX: sync::Mutex = sync::Mutex::new();
+static SYNC_SEMAPHORE: sync::Semaphore = sync::Semaphore::new(0, 1);
+static SYNC_SHARED_VALUE: core::sync::atomic::AtomicU64 =
+    core::sync::atomic::AtomicU64::new(0);
+static SYNC_MUTEX_ATTEMPTED: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+static SYNC_MUTEX_CONFIRMED: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+static SYNC_SEMAPHORE_PASSED: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+static SYNC_RECURSIVE_GUARD_PASSED: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+static SYNC_SEMAPHORE_BOUNDS_PASSED: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
 
 extern "C" fn task_a() -> ! {
     // First prove this task has been preempted at least once, then block.
@@ -469,6 +484,47 @@ extern "C" fn task_b() -> ! {
             IPC_MESSAGE_SENT.store(true, core::sync::atomic::Ordering::Release);
             if ipc::send(2, IPC_TEST_TAG, &payload).is_err() {
                 IPC_MESSAGE_SEND_FAILED.store(true, core::sync::atomic::Ordering::Release);
+            } else {
+                // Hold the mutex until the monitor has attempted acquisition
+                // and is demonstrably BLOCKED on its wait queue.
+                let guard = match SYNC_MUTEX.lock() {
+                    Ok(guard) => guard,
+                    Err(_) => {
+                        IPC_MESSAGE_SEND_FAILED.store(true, core::sync::atomic::Ordering::Release);
+                        scheduler::exit_current();
+                    }
+                };
+                if !matches!(SYNC_MUTEX.try_lock(), Err(sync::SyncError::RecursiveLock)) {
+                    IPC_MESSAGE_SEND_FAILED.store(true, core::sync::atomic::Ordering::Release);
+                    drop(guard);
+                    scheduler::exit_current();
+                }
+                SYNC_RECURSIVE_GUARD_PASSED.store(true, core::sync::atomic::Ordering::Release);
+                let capacity_probe = sync::Semaphore::new(1, 1);
+                if !matches!(capacity_probe.post(), Err(sync::SyncError::SemaphoreFull)) {
+                    drop(guard);
+                    IPC_MESSAGE_SEND_FAILED.store(true, core::sync::atomic::Ordering::Release);
+                    scheduler::exit_current();
+                }
+                SYNC_SEMAPHORE_BOUNDS_PASSED.store(true, core::sync::atomic::Ordering::Release);
+                SYNC_SHARED_VALUE.store(0x5341_4645_5F4D_5554, core::sync::atomic::Ordering::Release);
+                while !SYNC_MUTEX_ATTEMPTED.load(core::sync::atomic::Ordering::Acquire)
+                    || scheduler::task_state(2) != Some(scheduler::TaskState::Blocked)
+                {
+                    core::hint::spin_loop();
+                }
+                drop(guard);
+
+                // The monitor signals after it owns the mutex, then blocks on
+                // the zero-count semaphore. Post only once that block is real.
+                while !SYNC_MUTEX_CONFIRMED.load(core::sync::atomic::Ordering::Acquire)
+                    || scheduler::task_state(2) != Some(scheduler::TaskState::Blocked)
+                {
+                    core::hint::spin_loop();
+                }
+                if SYNC_SEMAPHORE.post().is_err() {
+                    IPC_MESSAGE_SEND_FAILED.store(true, core::sync::atomic::Ordering::Release);
+                }
             }
         }
         core::hint::spin_loop();
@@ -504,6 +560,31 @@ extern "C" fn scheduler_monitor() -> ! {
         halt();
     }
     IPC_TEST_PASSED.store(true, core::sync::atomic::Ordering::Release);
+
+    // Task B owns the mutex and waits for this attempt. Acquiring here must
+    // block, then resume after Task B releases it.
+    SYNC_MUTEX_ATTEMPTED.store(true, core::sync::atomic::Ordering::Release);
+    let mutex_guard = match SYNC_MUTEX.lock() {
+        Ok(guard) => guard,
+        Err(_) => {
+            uart.write_str("[FAIL] Synchronization mutex acquisition failed\n");
+            halt();
+        }
+    };
+    let protected_value = SYNC_SHARED_VALUE.load(core::sync::atomic::Ordering::Acquire);
+    if protected_value != 0x5341_4645_5F4D_5554 {
+        uart.write_str("[FAIL] Synchronization mutex protected data mismatch\n");
+        halt();
+    }
+    drop(mutex_guard);
+    SYNC_MUTEX_CONFIRMED.store(true, core::sync::atomic::Ordering::Release);
+
+    // Task B posts only after this task has entered the semaphore wait queue.
+    if SYNC_SEMAPHORE.wait().is_err() {
+        uart.write_str("[FAIL] Synchronization semaphore wait failed\n");
+        halt();
+    }
+    SYNC_SEMAPHORE_PASSED.store(true, core::sync::atomic::Ordering::Release);
 
     match scheduler::create_task(dynamically_created_task) {
         Some(task_id) => DYNAMIC_TASK_ID.store(task_id, core::sync::atomic::Ordering::Release),
@@ -567,6 +648,9 @@ extern "C" fn scheduler_monitor() -> ! {
             && TASK_LIFECYCLE_PASSED.load(core::sync::atomic::Ordering::Acquire)
             && dynamic_task_exited && reuse_passed
             && IPC_TEST_PASSED.load(core::sync::atomic::Ordering::Acquire)
+            && SYNC_SEMAPHORE_PASSED.load(core::sync::atomic::Ordering::Acquire)
+            && SYNC_RECURSIVE_GUARD_PASSED.load(core::sync::atomic::Ordering::Acquire)
+            && SYNC_SEMAPHORE_BOUNDS_PASSED.load(core::sync::atomic::Ordering::Acquire)
         {
             timer::stop();
             uart.write_str("[ OK ] Timer IRQ preempted running kernel tasks\n");
@@ -584,6 +668,12 @@ extern "C" fn scheduler_monitor() -> ! {
             uart.write_str("[ OK ] IPC message queued for blocked task\n");
             uart.write_str("[ OK ] Blocking IPC receive woke successfully\n");
             uart.write_str("[ OK ] IPC message payload validated\n");
+            uart.write_str("[ OK ] Mutex contention blocked and resumed waiter\n");
+            uart.write_str("[ OK ] Mutex protected shared data\n");
+            uart.write_str("[ OK ] Recursive mutex acquisition rejected\n");
+            uart.write_str("[ OK ] Semaphore blocked and woke waiting task\n");
+            uart.write_str("[ OK ] Semaphore maximum count enforced\n");
+            uart.write_str("[ OK ] Wait queue wakeup path passed\n");
             uart.write_str("Allocated task slots: ");
             uart.write_dec(scheduler::task_count());
             uart.write_str(" / ");
