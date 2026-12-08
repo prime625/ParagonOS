@@ -440,6 +440,7 @@ extern "C" fn task_a() -> ! {
 }
 
 extern "C" fn task_b() -> ! {
+    Uart.write_str("[TASKDBG] Task B entered after context restore\n");
     loop {
         TASK_B_ITERATIONS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         if scheduler::task_state(0) == Some(scheduler::TaskState::Blocked)
@@ -454,6 +455,7 @@ extern "C" fn task_b() -> ! {
 }
 
 extern "C" fn dynamically_created_task() -> ! {
+    Uart.write_str("[TASKDBG] Dynamic task entered\n");
     DYNAMIC_TASK_RAN.store(true, core::sync::atomic::Ordering::Release);
     DYNAMIC_TASK_RUNS.fetch_add(1, core::sync::atomic::Ordering::AcqRel);
     scheduler::exit_current()
@@ -461,6 +463,7 @@ extern "C" fn dynamically_created_task() -> ! {
 
 extern "C" fn scheduler_monitor() -> ! {
     let uart = Uart;
+    uart.write_str("[TASKDBG] Scheduler monitor entered\n");
     match scheduler::create_task(dynamically_created_task) {
         Some(task_id) => DYNAMIC_TASK_ID.store(task_id, core::sync::atomic::Ordering::Release),
         None => {
@@ -468,8 +471,38 @@ extern "C" fn scheduler_monitor() -> ! {
             halt();
         }
     }
+    let mut last_reported_bucket = 0u64;
     loop {
         let ticks = timer::ticks();
+        let report_bucket = ticks / 10;
+        if report_bucket > last_reported_bucket && last_reported_bucket < 6 {
+            last_reported_bucket = report_bucket;
+            uart.write_str("\n[MONDBG] ticks=");
+            uart.write_dec(ticks as usize);
+            uart.write_str(" switches=");
+            uart.write_dec(scheduler::switch_count() as usize);
+            uart.write_str(" states(A/B/M)= ");
+            for state in [scheduler::task_state(0), scheduler::task_state(1), scheduler::task_state(2)] {
+                let code = match state {
+                    Some(scheduler::TaskState::Ready) => 0,
+                    Some(scheduler::TaskState::Running) => 1,
+                    Some(scheduler::TaskState::Blocked) => 2,
+                    Some(scheduler::TaskState::Exited) => 3,
+                    _ => 4,
+                };
+                uart.write_dec(code);
+                uart.write_byte(b'/');
+            }
+            uart.write_str(" a_resumed=");
+            uart.write_dec(TASK_A_RESUMED.load(core::sync::atomic::Ordering::Acquire) as usize);
+            uart.write_str(" a_woke=");
+            uart.write_dec(TASK_A_WAKE_SUCCEEDED.load(core::sync::atomic::Ordering::Acquire) as usize);
+            uart.write_str(" dyn_runs=");
+            uart.write_dec(DYNAMIC_TASK_RUNS.load(core::sync::atomic::Ordering::Acquire));
+            uart.write_str(" reused=");
+            uart.write_dec(scheduler::reused_task_slots() as usize);
+            uart.write_str("\n");
+        }
         let a = TASK_A_ITERATIONS.load(core::sync::atomic::Ordering::Acquire);
         let b = TASK_B_ITERATIONS.load(core::sync::atomic::Ordering::Acquire);
         let task0_ticks = scheduler::task_ticks(0).unwrap_or(0);
@@ -557,12 +590,32 @@ extern "C" fn scheduler_monitor() -> ! {
     }
 }
 
+static IRQ_DIAGNOSTIC_COUNT: core::sync::atomic::AtomicU64 =
+    core::sync::atomic::AtomicU64::new(0);
+
 #[no_mangle]
 pub extern "C" fn irq_handler(
     context: *mut scheduler::InterruptContext,
 ) -> *mut scheduler::InterruptContext {
-    if timer::handle_irq() {
-        scheduler::on_timer_tick(context)
+    let is_timer = timer::handle_irq();
+    if is_timer {
+        let irq_number = IRQ_DIAGNOSTIC_COUNT.fetch_add(1, core::sync::atomic::Ordering::AcqRel) + 1;
+        if irq_number <= 6 {
+            Uart.write_str("\n[IRQDBG] timer IRQ #");
+            Uart.write_dec(irq_number as usize);
+            Uart.write_str(" acknowledged; ID=");
+            Uart.write_hex(timer::last_interrupt_id());
+            Uart.write_str(" ticks=");
+            Uart.write_dec(timer::ticks() as usize);
+            Uart.write_str("; scheduler dispatch begin\n");
+        }
+        let next = scheduler::on_timer_tick(context);
+        if irq_number <= 6 {
+            Uart.write_str("[IRQDBG] scheduler dispatch returned for IRQ #");
+            Uart.write_dec(irq_number as usize);
+            Uart.write_str("\n");
+        }
+        next
     } else {
         context
     }
