@@ -57,7 +57,8 @@ pub fn load(root: usize, image: &[u8]) -> Result<LoadedImage, ElfError> {
     let phoff = usize::try_from(read_u64(image,32)?).map_err(|_| ElfError::InvalidHeader)?;
     let phnum = read_u16(image,56)? as usize;
     if phnum == 0 || phnum > MAX_PROGRAM_HEADERS { return Err(ElfError::TooManyHeaders); }
-    let table_end = phoff.checked_add(phnum.checked_mul(PROGRAM_HEADER_SIZE).ok_or(ElfError::InvalidHeader)?).ok_or(ElfError::InvalidHeader)?).ok_or(ElfError::InvalidHeader)?;
+    let table_size = phnum.checked_mul(PROGRAM_HEADER_SIZE).ok_or(ElfError::InvalidHeader)?;
+    let table_end = phoff.checked_add(table_size).ok_or(ElfError::InvalidHeader)?;
     if table_end > image.len() { return Err(ElfError::Truncated); }
 
     let window_start = memory::PROCESS_USER_VA;
