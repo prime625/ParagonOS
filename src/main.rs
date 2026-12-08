@@ -492,6 +492,7 @@ extern "C" fn task_a() -> ! {
 }
 
 extern "C" fn task_b() -> ! {
+    Uart.write_str("[TASKDBG] Task B entered after context restore\n");
     loop {
         TASK_B_ITERATIONS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         if scheduler::task_state(0) == Some(scheduler::TaskState::Blocked)
@@ -506,6 +507,7 @@ extern "C" fn task_b() -> ! {
 }
 
 extern "C" fn dynamically_created_task() -> ! {
+    Uart.write_str("[TASKDBG] Dynamic task entered\n");
     DYNAMIC_TASK_RAN.store(true, core::sync::atomic::Ordering::Release);
     DYNAMIC_TASK_RUNS.fetch_add(1, core::sync::atomic::Ordering::AcqRel);
     scheduler::exit_current()
@@ -513,6 +515,7 @@ extern "C" fn dynamically_created_task() -> ! {
 
 extern "C" fn scheduler_monitor() -> ! {
     let uart = Uart;
+    uart.write_str("[TASKDBG] Scheduler monitor entered\n");
     match scheduler::create_task(dynamically_created_task) {
         Some(task_id) => DYNAMIC_TASK_ID.store(task_id, core::sync::atomic::Ordering::Release),
         None => {
@@ -609,33 +612,30 @@ extern "C" fn scheduler_monitor() -> ! {
     }
 }
 
-static IRQ_DIAGNOSTIC_ONCE: core::sync::atomic::AtomicBool =
-    core::sync::atomic::AtomicBool::new(false);
+static IRQ_DIAGNOSTIC_COUNT: core::sync::atomic::AtomicU64 =
+    core::sync::atomic::AtomicU64::new(0);
 
 #[no_mangle]
 pub extern "C" fn irq_handler(
     context: *mut scheduler::InterruptContext,
 ) -> *mut scheduler::InterruptContext {
-    let first_irq = !IRQ_DIAGNOSTIC_ONCE.swap(true, core::sync::atomic::Ordering::AcqRel);
-    if first_irq {
-        Uart.write_str("\n[IRQDBG] Rust IRQ handler entered\n");
-    }
-
     let is_timer = timer::handle_irq();
-    if first_irq {
-        Uart.write_str("[IRQDBG] timer::handle_irq returned; interrupt ID=");
-        Uart.write_hex(timer::last_interrupt_id());
-        Uart.write_str(" timer=");
-        Uart.write_str(if is_timer { "true\n" } else { "false\n" });
-    }
-
     if is_timer {
-        if first_irq {
-            Uart.write_str("[IRQDBG] scheduler dispatch begin\n");
+        let irq_number = IRQ_DIAGNOSTIC_COUNT.fetch_add(1, core::sync::atomic::Ordering::AcqRel) + 1;
+        if irq_number <= 6 {
+            Uart.write_str("\n[IRQDBG] timer IRQ #");
+            Uart.write_dec(irq_number as usize);
+            Uart.write_str(" acknowledged; ID=");
+            Uart.write_hex(timer::last_interrupt_id());
+            Uart.write_str(" ticks=");
+            Uart.write_dec(timer::ticks() as usize);
+            Uart.write_str("; scheduler dispatch begin\n");
         }
         let next = scheduler::on_timer_tick(context);
-        if first_irq {
-            Uart.write_str("[IRQDBG] scheduler dispatch returned\n");
+        if irq_number <= 6 {
+            Uart.write_str("[IRQDBG] scheduler dispatch returned for IRQ #");
+            Uart.write_dec(irq_number as usize);
+            Uart.write_str("\n");
         }
         next
     } else {
