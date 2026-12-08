@@ -102,7 +102,7 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.2.1\n");
+    uart.write_str("Version: 0.2.2\n");
     uart.write_str("--------------------------------\n");
     uart.write_str("[ OK ] ARM64 entry point reached\n");
     uart.write_str("[ OK ] Stack and BSS initialized\n");
@@ -490,6 +490,28 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("[ OK ] Three kernel task contexts and idle context initialized\n");
     uart.write_str("[ OK ] Independent task stacks allocated\n");
 
+    // 0.2.2: bind the first two scheduled execution contexts to independent
+    // process records. The monitor remains a kernel-only scheduler task.
+    let scheduled_process_a = match process::create(process_a_root, None) {
+        Ok(id) => id, Err(_) => { uart.write_str("[FAIL] Scheduler process A creation failed\n"); halt(); }
+    };
+    let scheduled_process_b = match process::create(process_b_root, None) {
+        Ok(id) => id, Err(_) => { uart.write_str("[FAIL] Scheduler process B creation failed\n"); halt(); }
+    };
+    if process::mark_ready(scheduled_process_a).is_err()
+        || process::mark_ready(scheduled_process_b).is_err()
+        || !scheduler::bind_process(0, scheduled_process_a)
+        || !scheduler::bind_process(1, scheduled_process_b)
+    {
+        uart.write_str("[FAIL] Scheduler/process address-space binding failed\n");
+        halt();
+    }
+    SCHEDULED_ROOT_A.store(process_a_root, core::sync::atomic::Ordering::Release);
+    SCHEDULED_ROOT_B.store(process_b_root, core::sync::atomic::Ordering::Release);
+    SCHEDULED_PROCESS_BINDING_PASSED.store(true, core::sync::atomic::Ordering::Release);
+    uart.write_str("[ OK ] Scheduler tasks bound to independent process IDs\n");
+    uart.write_str("[ OK ] Per-process TTBR0 switching enabled on context switch\n");
+
     if !timer::start_masked() {
         uart.write_str("[FAIL] ARM generic physical timer initialization failed\n");
         halt();
@@ -546,7 +568,16 @@ static SYNC_RECURSIVE_GUARD_PASSED: core::sync::atomic::AtomicBool =
 static SYNC_SEMAPHORE_BOUNDS_PASSED: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
 
+static SCHEDULED_ROOT_A: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+static SCHEDULED_ROOT_B: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+static SCHEDULED_PROCESS_BINDING_PASSED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static SCHEDULED_ROOT_A_OBSERVED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+static SCHEDULED_ROOT_B_OBSERVED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
 extern "C" fn task_a() -> ! {
+    if memory::current_address_space_root() == SCHEDULED_ROOT_A.load(core::sync::atomic::Ordering::Acquire) {
+        SCHEDULED_ROOT_A_OBSERVED.store(true, core::sync::atomic::Ordering::Release);
+    }
     Uart.write_str("[SYNCDBG] Task A entered\n");
     // First prove this task has been preempted at least once, then block.
     while scheduler::task_ticks(0).unwrap_or(0) == 0 {
@@ -560,6 +591,9 @@ extern "C" fn task_a() -> ! {
 }
 
 extern "C" fn task_b() -> ! {
+    if memory::current_address_space_root() == SCHEDULED_ROOT_B.load(core::sync::atomic::Ordering::Acquire) {
+        SCHEDULED_ROOT_B_OBSERVED.store(true, core::sync::atomic::Ordering::Release);
+    }
     Uart.write_str("[SYNCDBG] Task B entered\n");
     loop {
         TASK_B_ITERATIONS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
@@ -802,10 +836,14 @@ extern "C" fn scheduler_monitor() -> ! {
             && SYNC_SEMAPHORE_PASSED.load(core::sync::atomic::Ordering::Acquire)
             && SYNC_RECURSIVE_GUARD_PASSED.load(core::sync::atomic::Ordering::Acquire)
             && SYNC_SEMAPHORE_BOUNDS_PASSED.load(core::sync::atomic::Ordering::Acquire)
+            && SCHEDULED_PROCESS_BINDING_PASSED.load(core::sync::atomic::Ordering::Acquire)
+            && SCHEDULED_ROOT_A_OBSERVED.load(core::sync::atomic::Ordering::Acquire)
+            && SCHEDULED_ROOT_B_OBSERVED.load(core::sync::atomic::Ordering::Acquire)
         {
             timer::stop();
             uart.write_str("[ OK ] Timer IRQ preempted running kernel tasks\n");
             uart.write_str("[ OK ] Round-robin context switching passed\n");
+            uart.write_str("[ OK ] Process-specific address spaces followed scheduler context switches\n");
             uart.write_str("[ OK ] Per-task scheduler accounting passed\n");
             uart.write_str("[ OK ] Task BLOCKED state entered\n");
             uart.write_str("[ OK ] Blocked task successfully awakened\n");
