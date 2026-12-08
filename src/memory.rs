@@ -66,7 +66,7 @@ pub const PROTECTION_KERNEL_VA: usize = 0x5FE0_1000;
 /// Private user mapping window shared by virtual address, not physical backing.
 /// Each process address space has its own L3 table for this 2 MiB region.
 pub const PROCESS_USER_VA: usize = 0x1000_0000;
-const PROCESS_USER_WINDOW_SIZE: usize = 2 * 1024 * 1024;
+pub const PROCESS_USER_WINDOW_SIZE: usize = 2 * 1024 * 1024;
 const PROCESS_USER_L2_INDEX: usize = PROCESS_USER_VA / BLOCK_SIZE;
 const PROTECTION_BLOCK_INDEX: usize = 255;
 
@@ -349,6 +349,44 @@ pub unsafe fn map_process_user_page(root: usize, virtual_address: usize, frame: 
         options(nostack, preserves_flags)
     );
     true
+}
+
+/// Map an ELF PT_LOAD page with EL0 permissions derived from PF_W/PF_X.
+/// Executable pages clear UXN; writable pages are EL0 read/write, while
+/// non-writable pages are EL0 read-only. PXN remains set for EL1.
+pub unsafe fn map_process_elf_page(
+    root: usize, virtual_address: usize, frame: usize, writable: bool, executable: bool,
+) -> bool {
+    if virtual_address < PROCESS_USER_VA
+        || virtual_address >= PROCESS_USER_VA + PROCESS_USER_WINDOW_SIZE
+        || virtual_address % FRAME_SIZE != 0
+        || frame % FRAME_SIZE != 0 || frame < RAM_BASE || frame >= RAM_END { return false; }
+    let tables = match process_tables_for_root(root) { Some(t) => t, None => return false };
+    let l3 = addr_of_mut!((*tables).user_l3.0) as *mut u64;
+    let index = (virtual_address - PROCESS_USER_VA) / FRAME_SIZE;
+    let ap = if writable { 0b01u64 } else { 0b11u64 };
+    let mut descriptor = (frame as u64 & 0x0000_FFFF_FFFF_F000)
+        | 0b11 | (ap << 6) | (0b11 << 8) | (1 << 10) | (1 << 11) | (1 << 53);
+    if !executable { descriptor |= 1 << 54; }
+    write_volatile(l3.add(index), descriptor);
+    core::arch::asm!("dsb ishst", "tlbi vmalle1", "dsb ish", "isb", options(nostack, preserves_flags));
+    true
+}
+
+/// Verify the access permissions installed for an ELF page.
+pub unsafe fn process_elf_page_permissions_valid(
+    root: usize, virtual_address: usize, writable: bool, executable: bool,
+) -> bool {
+    if virtual_address < PROCESS_USER_VA || virtual_address >= PROCESS_USER_VA + PROCESS_USER_WINDOW_SIZE
+        || virtual_address % FRAME_SIZE != 0 { return false; }
+    let tables = match process_tables_for_root(root) { Some(t) => t, None => return false };
+    let l3 = addr_of_mut!((*tables).user_l3.0) as *const u64;
+    let d = core::ptr::read_volatile(l3.add((virtual_address-PROCESS_USER_VA)/FRAME_SIZE));
+    let ap = (d >> 6) & 0b11;
+    let pxn = (d >> 53) & 1;
+    let uxn = (d >> 54) & 1;
+    (d & 0b11) == 0b11 && ap == if writable { 0b01 } else { 0b11 }
+        && pxn == 1 && uxn == if executable { 0 } else { 1 }
 }
 
 /// Verify the private user mapping's physical frame and EL0 data permissions.
