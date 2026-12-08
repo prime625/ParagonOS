@@ -79,3 +79,17 @@ per-process user stacks, or process-aware syscall dispatch. Do not run untrusted
 EL0 code or treat this milestone as a security boundary. The next milestone
 should implement private user mappings and scheduler/address-space switching
 together, before enabling general user processes.
+
+
+# ParagonOS 0.2.1 — Private Process Memory Foundation
+
+This milestone adds a bounded private user-memory window to the two bootstrap
+process address spaces. Each process maps the same user virtual address to a
+different physical frame, with EL0 read/write permissions and execute-never
+attributes. Supervisor identity mappings remain inaccessible to EL0. The boot
+test switches TTBR0_EL1 between the two roots and verifies that writes remain
+private to each address space.
+
+Scope note: this is a two-address-space isolation foundation, not yet a general
+virtual-memory area manager, dynamic page-table allocator, ELF loader, or full
+user-process scheduler. Those are subsequent milestones.
