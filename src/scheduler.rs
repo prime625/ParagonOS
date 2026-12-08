@@ -313,6 +313,21 @@ pub fn task_state(index: usize) -> Option<TaskState> {
 
 pub fn current_task_id() -> usize { unsafe { CURRENT_TASK } }
 
+/// Return the process currently associated with the running scheduler task.
+/// Kernel-only tasks return None.
+pub fn current_process_id() -> Option<crate::process::ProcessId> {
+    let daif = disable_irq();
+    let result = unsafe {
+        if !ACTIVE || CURRENT_TASK >= MAX_TASKS { None } else {
+            let tasks = addr_of_mut!(TASKS) as *mut TaskControlBlock;
+            let raw = (*tasks.add(CURRENT_TASK)).process_id;
+            if raw == 0 { None } else { Some(crate::process::ProcessId(raw)) }
+        }
+    };
+    restore_daif(daif);
+    result
+}
+
 pub fn task_ticks(index: usize) -> Option<u64> {
     if index >= MAX_TASKS { None } else { Some(TASK_TICKS[index].load(Ordering::Acquire)) }
 }
