@@ -312,6 +312,7 @@ pub fn create_task(entry: TaskEntry) -> Option<usize> {
                 // A reused task ID represents a new task: discard messages
                 // left in the previous occupant's IPC queue.
                 crate::ipc::reset_task_slot(index);
+                crate::object::reset_task_slot(index);
                 (*tasks.add(index)).context = build_context(index, entry);
                 (*tasks.add(index)).state = TaskState::Ready;
                 TASK_TICKS[index].store(0, Ordering::Release);
