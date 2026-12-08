@@ -54,7 +54,7 @@ jobs:
           echo "QEMU observation-window exit status: $qemu_status"
 
           required_markers=(
-            "Version: 0.2.3"
+            "Version: 0.2.4"
             "[ OK ] MMU enabled at EL1"
             "[ OK ] Frame allocation test passed"
             "[ OK ] Frame deallocation test passed"
@@ -76,6 +76,10 @@ jobs:
             "[ OK ] Process reaping and stale-ID rejection passed"
             "[ OK ] Process-aware GETPID and GETPPID syscalls passed"
             "[ OK ] Process-aware state and wait-status syscalls passed"
+            "[ OK ] ELF64 AArch64 executable format validation passed"
+            "[ OK ] ELF64 PT_LOAD segment mapped into private process memory"
+            "[ OK ] ELF entry point and executable page permissions validated"
+            "[ OK ] ELF segment file data and BSS zero-fill passed"
             "[ OK ] Private process user pages mapped"
             "[ OK ] User pages have EL0 read/write and execute-never permissions"
             "[ OK ] Kernel identity mappings remain EL0-inaccessible"
@@ -141,7 +145,7 @@ jobs:
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-0.2.3
+          name: paragonos-0.2.4
           path: build-output/
           if-no-files-found: error
           retention-days: 14
