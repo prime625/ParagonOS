@@ -45,20 +45,29 @@ struct AddressSpaceTables {
     l1: PageTable,
     l2_low: PageTable,
     l2_ram: PageTable,
+    // Private 2 MiB user window at PROCESS_USER_VA for this address space.
+    user_l3: PageTable,
 }
 static mut PROCESS_A_TABLES: AddressSpaceTables = AddressSpaceTables {
     l1: PageTable([0; ENTRIES]),
     l2_low: PageTable([0; ENTRIES]),
     l2_ram: PageTable([0; ENTRIES]),
+    user_l3: PageTable([0; ENTRIES]),
 };
 static mut PROCESS_B_TABLES: AddressSpaceTables = AddressSpaceTables {
     l1: PageTable([0; ENTRIES]),
     l2_low: PageTable([0; ENTRIES]),
     l2_ram: PageTable([0; ENTRIES]),
+    user_l3: PageTable([0; ENTRIES]),
 };
 
 pub const PROTECTION_USER_VA: usize = 0x5FE0_0000;
 pub const PROTECTION_KERNEL_VA: usize = 0x5FE0_1000;
+/// Private user mapping window shared by virtual address, not physical backing.
+/// Each process address space has its own L3 table for this 2 MiB region.
+pub const PROCESS_USER_VA: usize = 0x1000_0000;
+const PROCESS_USER_WINDOW_SIZE: usize = 2 * 1024 * 1024;
+const PROCESS_USER_L2_INDEX: usize = PROCESS_USER_VA / BLOCK_SIZE;
 const PROTECTION_BLOCK_INDEX: usize = 255;
 
 // One bit per physical frame: 1 = reserved/allocated, 0 = available.
@@ -293,6 +302,95 @@ fn normal_page_descriptor(address: usize, user_accessible: bool) -> u64 {
         | (1 << 54)                    // UXN: unprivileged execute-never.
 }
 
+/// EL0-readable/writable, non-executable page used for private process data.
+#[inline]
+fn process_user_data_page_descriptor(address: usize) -> u64 {
+    normal_page_descriptor(address, true)
+}
+
+unsafe fn process_tables_for_root(root: usize) -> Option<*mut AddressSpaceTables> {
+    let a = addr_of_mut!(PROCESS_A_TABLES);
+    let b = addr_of_mut!(PROCESS_B_TABLES);
+    if addr_of_mut!((*a).l1.0) as usize == root {
+        Some(a)
+    } else if addr_of_mut!((*b).l1.0) as usize == root {
+        Some(b)
+    } else {
+        None
+    }
+}
+
+/// Map one private EL0 data page into one of the two bootstrap process spaces.
+/// This milestone deliberately supports a bounded 2 MiB user window; a general
+/// virtual-memory area manager and dynamic page-table allocation come later.
+pub unsafe fn map_process_user_page(root: usize, virtual_address: usize, frame: usize) -> bool {
+    if virtual_address < PROCESS_USER_VA
+        || virtual_address >= PROCESS_USER_VA + PROCESS_USER_WINDOW_SIZE
+        || virtual_address % FRAME_SIZE != 0
+        || frame % FRAME_SIZE != 0
+        || frame < RAM_BASE
+        || frame >= RAM_END
+    {
+        return false;
+    }
+
+    let tables = match process_tables_for_root(root) {
+        Some(tables) => tables,
+        None => return false,
+    };
+    let l3 = addr_of_mut!((*tables).user_l3.0) as *mut u64;
+    let page_index = (virtual_address - PROCESS_USER_VA) / FRAME_SIZE;
+    write_volatile(l3.add(page_index), process_user_data_page_descriptor(frame));
+    core::arch::asm!(
+        "dsb ishst",
+        "tlbi vmalle1",
+        "dsb ish",
+        "isb",
+        options(nostack, preserves_flags)
+    );
+    true
+}
+
+/// Verify the private user mapping's physical frame and EL0 data permissions.
+pub unsafe fn process_user_mapping_valid(
+    root: usize,
+    virtual_address: usize,
+    expected_frame: usize,
+) -> bool {
+    if virtual_address < PROCESS_USER_VA
+        || virtual_address >= PROCESS_USER_VA + PROCESS_USER_WINDOW_SIZE
+        || virtual_address % FRAME_SIZE != 0
+    {
+        return false;
+    }
+    let tables = match process_tables_for_root(root) {
+        Some(tables) => tables,
+        None => return false,
+    };
+    let l3 = addr_of_mut!((*tables).user_l3.0) as *const u64;
+    let page_index = (virtual_address - PROCESS_USER_VA) / FRAME_SIZE;
+    let descriptor = core::ptr::read_volatile(l3.add(page_index));
+    let address_mask = 0x0000_FFFF_FFFF_F000u64;
+    let ap_mask = 0b11u64 << 6;
+    let xn_mask = (1u64 << 53) | (1u64 << 54);
+    (descriptor & 0b11) == 0b11
+        && (descriptor & address_mask) == expected_frame as u64
+        && (descriptor & ap_mask) == (0b01u64 << 6)
+        && (descriptor & xn_mask) == xn_mask
+}
+
+/// The identity-mapped kernel RAM block must remain inaccessible to EL0.
+pub unsafe fn process_kernel_mapping_el0_denied(root: usize) -> bool {
+    let tables = match process_tables_for_root(root) {
+        Some(tables) => tables,
+        None => return false,
+    };
+    let l2_ram = addr_of_mut!((*tables).l2_ram.0) as *const u64;
+    let descriptor = core::ptr::read_volatile(l2_ram);
+    let ap_mask = 0b11u64 << 6;
+    (descriptor & 0b11) == 0b01 && (descriptor & ap_mask) == 0
+}
+
 /// Replace the final 2 MiB identity-mapped RAM block with a page table and
 /// install one EL0-accessible data page plus one kernel-only data page.
 ///
@@ -371,7 +469,11 @@ unsafe fn clone_bootstrap_tables(target: *mut AddressSpaceTables) -> usize {
     for i in 0..ENTRIES {
         target_ref.l2_low.0[i] = core::ptr::read_volatile(source_low.add(i));
         target_ref.l2_ram.0[i] = core::ptr::read_volatile(source_ram.add(i));
+        target_ref.user_l3.0[i] = 0;
     }
+    // Replace an unused low-memory 2 MiB slot with this process's private L3.
+    target_ref.l2_low.0[PROCESS_USER_L2_INDEX] =
+        table_descriptor(addr_of_mut!(target_ref.user_l3.0) as usize);
     target_ref.l1.0[0] = table_descriptor(addr_of_mut!(target_ref.l2_low.0) as usize);
     target_ref.l1.0[1] = table_descriptor(addr_of_mut!(target_ref.l2_ram.0) as usize);
 
@@ -381,7 +483,7 @@ unsafe fn clone_bootstrap_tables(target: *mut AddressSpaceTables) -> usize {
     addr_of_mut!(target_ref.l1.0) as usize
 }
 
-/// Create two distinct process roots. Leaf mappings are still shared.
+/// Create two distinct roots with shared supervisor mappings and private user L3s.
 pub unsafe fn init_process_address_spaces() -> Option<(usize, usize)> {
     let a = clone_bootstrap_tables(addr_of_mut!(PROCESS_A_TABLES));
     let b = clone_bootstrap_tables(addr_of_mut!(PROCESS_B_TABLES));
