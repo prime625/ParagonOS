@@ -17,12 +17,11 @@ const GICC_IAR: usize = GICC_BASE + 0x0C;
 const GICC_EOIR: usize = GICC_BASE + 0x10;
 
 const PHYSICAL_TIMER_IRQ: u32 = 30;
-const TICKS_PER_SECOND: u64 = 1_000;
+const TICKS_PER_SECOND: u64 = 100;
 
 static TIMER_FREQUENCY: AtomicU64 = AtomicU64::new(0);
 static TIMER_INTERVAL: AtomicU64 = AtomicU64::new(0);
 static TICK_COUNT: AtomicU64 = AtomicU64::new(0);
-static LAST_INTERRUPT_ID: AtomicU64 = AtomicU64::new(u64::MAX);
 
 #[inline]
 unsafe fn mmio_read(address: usize) -> u32 {
@@ -122,17 +121,11 @@ pub fn ticks() -> u64 {
     TICK_COUNT.load(Ordering::Acquire)
 }
 
-/// Last interrupt ID acknowledged from the GIC, for early IRQ diagnostics.
-pub fn last_interrupt_id() -> u64 {
-    LAST_INTERRUPT_ID.load(Ordering::Acquire)
-}
-
 /// Called from the assembly IRQ entry after it saves the interrupted context.
 /// Acknowledges and completes the GIC interrupt. Returns true for timer IRQs.
 pub fn handle_irq() -> bool {
     unsafe {
         let interrupt_id = mmio_read(GICC_IAR) & 0x3FF;
-        LAST_INTERRUPT_ID.store(interrupt_id as u64, Ordering::Release);
         if interrupt_id == 1023 {
             return false; // GIC spurious interrupt; no EOI is required.
         }
