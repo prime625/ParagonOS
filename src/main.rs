@@ -11,6 +11,7 @@ mod scheduler;
 mod syscall;
 mod ipc;
 mod sync;
+mod object;
 
 core::arch::global_asm!(include_str!("boot.s"));
 core::arch::global_asm!(include_str!("vectors.s"));
@@ -100,7 +101,7 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.1.8\n");
+    uart.write_str("Version: 0.1.9\n");
     uart.write_str("--------------------------------\n");
     uart.write_str("[ OK ] ARM64 entry point reached\n");
     uart.write_str("[ OK ] Stack and BSS initialized\n");
@@ -376,6 +377,16 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("[ OK ] SVC syscall dispatcher responded\n");
     uart.write_str("[ OK ] User task returned to EL1 via exit syscall\n");
     uart.write_str("[ OK ] User/kernel privilege transition test passed\n");
+
+    // Validate the kernel object table before starting preemptive scheduling.
+    if !object::self_test() {
+        uart.write_str("[FAIL] Kernel object/handle self-test failed\n");
+        halt();
+    }
+    uart.write_str("[ OK ] Kernel object table initialized\n");
+    uart.write_str("[ OK ] Task-local object handles isolated\n");
+    uart.write_str("[ OK ] Object reference counting and close passed\n");
+    uart.write_str("[ OK ] Stale handles rejected after task-slot cleanup\n");
 
     // Configure the QEMU virt GICv2 CPU/distributor interfaces. The timer is
     // armed with IRQs still masked; the first task restore unmasks them only
