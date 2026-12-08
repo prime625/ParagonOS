@@ -429,10 +429,28 @@ extern "C" fn scheduler_monitor() -> ! {
         let ticks = timer::ticks();
         let a = TASK_A_ITERATIONS.load(core::sync::atomic::Ordering::Acquire);
         let b = TASK_B_ITERATIONS.load(core::sync::atomic::Ordering::Acquire);
-        if ticks >= 30 && a > 0 && b > 0 && scheduler::switch_count() >= 6 {
+        let task0_ticks = scheduler::task_ticks(0).unwrap_or(0);
+        let task1_ticks = scheduler::task_ticks(1).unwrap_or(0);
+        let task2_ticks = scheduler::task_ticks(2).unwrap_or(0);
+        if ticks >= 30
+            && a > 0
+            && b > 0
+            && scheduler::switch_count() >= 6
+            && task0_ticks > 0
+            && task1_ticks > 0
+            && task2_ticks > 0
+        {
             timer::stop();
             uart.write_str("[ OK ] Timer IRQ preempted running kernel tasks\n");
             uart.write_str("[ OK ] Round-robin context switching passed\n");
+            uart.write_str("[ OK ] Per-task scheduler accounting passed\n");
+            uart.write_str("Task 0 scheduled quanta: ");
+            uart.write_dec(task0_ticks as usize);
+            uart.write_str("\nTask 1 scheduled quanta: ");
+            uart.write_dec(task1_ticks as usize);
+            uart.write_str("\nTask 2 scheduled quanta: ");
+            uart.write_dec(task2_ticks as usize);
+            uart.write_str("\n");
             uart.write_str("[ OK ] Task A executed\n");
             uart.write_str("[ OK ] Task B executed\n");
             uart.write_str("Timer ticks received: ");
