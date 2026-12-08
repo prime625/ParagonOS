@@ -41,10 +41,12 @@ pub enum TaskState {
 struct TaskControlBlock {
     context: *mut InterruptContext,
     state: TaskState,
+    process_id: u32,
+    address_space_root: usize,
 }
 
 impl TaskControlBlock {
-    const EMPTY: Self = Self { context: null_mut(), state: TaskState::Unused };
+    const EMPTY: Self = Self { context: null_mut(), state: TaskState::Unused, process_id: 0, address_space_root: 0 };
 }
 
 #[derive(Clone, Copy)]
@@ -120,11 +122,15 @@ pub fn init(entries: [TaskEntry; INITIAL_TASK_COUNT]) -> bool {
             tasks.add(index).write(TaskControlBlock {
                 context: build_context(index, entries[index]),
                 state: TaskState::Ready,
+                process_id: 0,
+                address_space_root: 0,
             });
         }
         tasks.add(IDLE_TASK_ID).write(TaskControlBlock {
             context: build_context(IDLE_TASK_ID, idle_task),
             state: TaskState::Ready,
+            process_id: 0,
+            address_space_root: 0,
         });
         CURRENT_TASK = 0;
         ACTIVE = false;
@@ -147,6 +153,11 @@ pub fn start() -> ! {
         CURRENT_TASK = 0;
         let tasks = addr_of_mut!(TASKS) as *mut TaskControlBlock;
         (*tasks).state = TaskState::Running;
+        if (*tasks).process_id != 0 {
+            let pid = crate::process::ProcessId((*tasks).process_id);
+            let _ = crate::process::set_scheduled_state(pid, crate::process::ProcessState::Running);
+            let _ = crate::memory::switch_address_space((*tasks).address_space_root);
+        }
         ACTIVE = true;
         start_task_context((*tasks).context)
     }
@@ -165,6 +176,10 @@ pub fn on_timer_tick(context: *mut InterruptContext) -> *mut InterruptContext {
                 TASK_TICKS[current].fetch_add(1, Ordering::AcqRel);
             }
             (*tasks.add(current)).state = TaskState::Ready;
+            if (*tasks.add(current)).process_id != 0 {
+                let pid = crate::process::ProcessId((*tasks.add(current)).process_id);
+                let _ = crate::process::set_scheduled_state(pid, crate::process::ProcessState::Ready);
+            }
         }
 
         // Prefer runnable application/kernel tasks. The idle task is selected
@@ -182,6 +197,17 @@ pub fn on_timer_tick(context: *mut InterruptContext) -> *mut InterruptContext {
         }
         CURRENT_TASK = selected;
         (*tasks.add(selected)).state = TaskState::Running;
+        if (*tasks.add(selected)).process_id != 0 {
+            let pid = crate::process::ProcessId((*tasks.add(selected)).process_id);
+            let _ = crate::process::set_scheduled_state(pid, crate::process::ProcessState::Running);
+            let _ = crate::memory::switch_address_space((*tasks.add(selected)).address_space_root);
+        } else {
+            let kernel_root = crate::memory::current_address_space_root();
+            let bootstrap_root = unsafe { crate::memory::bootstrap_address_space_root() };
+            if kernel_root != bootstrap_root {
+                let _ = crate::memory::switch_address_space(bootstrap_root);
+            }
+        }
         SWITCH_COUNT.fetch_add(1, Ordering::AcqRel);
         (*tasks.add(selected)).context
     }
@@ -196,6 +222,10 @@ pub fn block_current() {
         if ACTIVE && task_id < MAX_TASKS {
             let tasks = addr_of_mut!(TASKS) as *mut TaskControlBlock;
             (*tasks.add(task_id)).state = TaskState::Blocked;
+            if (*tasks.add(task_id)).process_id != 0 {
+                let pid = crate::process::ProcessId((*tasks.add(task_id)).process_id);
+                let _ = crate::process::set_scheduled_state(pid, crate::process::ProcessState::Ready);
+            }
         }
     }
     restore_daif(daif);
@@ -219,7 +249,12 @@ pub fn block_current_if(condition: impl FnOnce() -> bool) -> bool {
     unsafe {
         if ACTIVE && task_id < MAX_TASKS && (*addr_of_mut!(TASKS).cast::<TaskControlBlock>().add(task_id)).state == TaskState::Running {
             if condition() {
-                (*addr_of_mut!(TASKS).cast::<TaskControlBlock>().add(task_id)).state = TaskState::Blocked;
+                let task = &mut *addr_of_mut!(TASKS).cast::<TaskControlBlock>().add(task_id);
+                task.state = TaskState::Blocked;
+                if task.process_id != 0 {
+                    let pid = crate::process::ProcessId(task.process_id);
+                    let _ = crate::process::set_scheduled_state(pid, crate::process::ProcessState::Ready);
+                }
                 blocked = true;
             }
         }
@@ -254,7 +289,11 @@ pub fn exit_current() -> ! {
     unsafe {
         if ACTIVE && CURRENT_TASK < MAX_TASKS {
             let tasks = addr_of_mut!(TASKS) as *mut TaskControlBlock;
-            (*tasks.add(CURRENT_TASK)).state = TaskState::Exited;
+            let task = &mut *tasks.add(CURRENT_TASK);
+            task.state = TaskState::Exited;
+            if task.process_id != 0 {
+                let _ = crate::process::exit(crate::process::ProcessId(task.process_id), 0);
+            }
         }
     }
     restore_daif(daif);
@@ -276,6 +315,28 @@ pub fn current_task_id() -> usize { unsafe { CURRENT_TASK } }
 
 pub fn task_ticks(index: usize) -> Option<u64> {
     if index >= MAX_TASKS { None } else { Some(TASK_TICKS[index].load(Ordering::Acquire)) }
+}
+
+/// Bind an initialized scheduler task to a process and its private address space.
+/// Binding is permitted only before the scheduler starts.
+pub fn bind_process(task_id: usize, process_id: crate::process::ProcessId) -> bool {
+    if task_id >= MAX_TASKS { return false; }
+    let root = match crate::process::address_space_root(process_id) { Some(root) => root, None => return false };
+    if crate::process::state(process_id) != Some(crate::process::ProcessState::Ready) { return false; }
+    let daif = disable_irq();
+    let bound = unsafe {
+        if ACTIVE { false } else {
+            let tasks = addr_of_mut!(TASKS) as *mut TaskControlBlock;
+            let task = &mut *tasks.add(task_id);
+            if task.state != TaskState::Ready || task.process_id != 0 { false } else {
+                task.process_id = process_id.0;
+                task.address_space_root = root;
+                true
+            }
+        }
+    };
+    restore_daif(daif);
+    bound
 }
 
 /// Create a task at runtime using a bounded, statically reserved task stack.
@@ -315,6 +376,8 @@ pub fn create_task(entry: TaskEntry) -> Option<usize> {
                 crate::object::reset_task_slot(index);
                 (*tasks.add(index)).context = build_context(index, entry);
                 (*tasks.add(index)).state = TaskState::Ready;
+                (*tasks.add(index)).process_id = 0;
+                (*tasks.add(index)).address_space_root = 0;
                 TASK_TICKS[index].store(0, Ordering::Release);
                 if was_exited {
                     REUSED_TASK_SLOTS.fetch_add(1, Ordering::AcqRel);
