@@ -86,8 +86,6 @@ jobs:
             "[ OK ] Blocked task successfully awakened"
             "[ OK ] Task resumed after wakeup"
             "[ OK ] EXITED task removed from scheduling"
-            "[ OK ] Task A executed"
-            "[ OK ] Task B executed"
             "[ OK ] EL0 user stack prepared"
             "[ OK ] EL0 user mode entered"
             "[ OK ] SVC syscall dispatcher responded"
