@@ -54,7 +54,7 @@ jobs:
           echo "QEMU observation-window exit status: $qemu_status"
 
           required_markers=(
-            "Version: 0.1.0"
+            "Version: 0.1.4"
             "[ OK ] MMU enabled at EL1"
             "[ OK ] Frame allocation test passed"
             "[ OK ] Frame deallocation test passed"
@@ -75,13 +75,17 @@ jobs:
             "[ OK ] Kernel heap free and double-free guard passed"
             "[ OK ] Kernel heap reuse/coalescing test passed"
             "[ OK ] GICv2 interrupt controller initialized"
-            "[ OK ] Three kernel task contexts initialized"
+            "[ OK ] Three kernel task contexts and idle context initialized"
             "[ OK ] Independent task stacks allocated"
             "[ OK ] ARM generic physical timer configured (100 Hz)"
             "[ OK ] Preemptive round-robin scheduler starting"
             "[ OK ] Timer IRQ preempted running kernel tasks"
             "[ OK ] Round-robin context switching passed"
             "[ OK ] Per-task scheduler accounting passed"
+            "[ OK ] Task BLOCKED state entered"
+            "[ OK ] Blocked task successfully awakened"
+            "[ OK ] Task resumed after wakeup"
+            "[ OK ] EXITED task removed from scheduling"
             "[ OK ] Task A executed"
             "[ OK ] Task B executed"
             "[ OK ] EL0 user stack prepared"
@@ -106,7 +110,7 @@ jobs:
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-0.1.0
+          name: paragonos-0.1.4
           path: build-output/
           if-no-files-found: error
           retention-days: 14
