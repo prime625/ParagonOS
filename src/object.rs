@@ -9,9 +9,24 @@ use crate::scheduler::MAX_TASKS;
 
 pub const MAX_OBJECTS: usize = 32;
 pub const HANDLES_PER_TASK: usize = 16;
-const SLOT_BITS: u32 = 8;
+// Handle layout (least-significant bits first):
+// object slot: 6 bits (1..=32; zero is invalid)
+// handle index: 4 bits (0..15)
+// task owner: 3 bits (0..7)
+// object generation: 19 bits
+const SLOT_BITS: u32 = 6;
+const HANDLE_INDEX_BITS: u32 = 4;
+const TASK_BITS: u32 = 3;
+const HANDLE_INDEX_SHIFT: u32 = SLOT_BITS;
+const TASK_SHIFT: u32 = SLOT_BITS + HANDLE_INDEX_BITS;
+const GENERATION_SHIFT: u32 = SLOT_BITS + HANDLE_INDEX_BITS + TASK_BITS;
 const SLOT_MASK: u32 = (1 << SLOT_BITS) - 1;
-const GENERATION_MASK: u32 = 0x00FF_FFFF;
+const HANDLE_INDEX_MASK: u32 = (1 << HANDLE_INDEX_BITS) - 1;
+const TASK_MASK: u32 = (1 << TASK_BITS) - 1;
+const GENERATION_MASK: u32 = (1 << (32 - GENERATION_SHIFT)) - 1;
+const _: () = assert!(MAX_OBJECTS <= SLOT_MASK as usize);
+const _: () = assert!(HANDLES_PER_TASK <= (1 << HANDLE_INDEX_BITS) as usize);
+const _: () = assert!(MAX_TASKS <= (1 << TASK_BITS) as usize);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -74,29 +89,38 @@ fn restore_daif(daif: u64) {
     unsafe { core::arch::asm!("msr DAIF, {0}", in(reg) daif, options(nomem, nostack, preserves_flags)); }
 }
 
-fn encode(slot: usize, generation: u32) -> Handle {
-    Handle(((generation & GENERATION_MASK) << SLOT_BITS) | (slot as u32 + 1))
+fn encode(task: usize, handle_index: usize, slot: usize, generation: u32) -> Handle {
+    Handle(
+        ((generation & GENERATION_MASK) << GENERATION_SHIFT)
+            | ((task as u32 & TASK_MASK) << TASK_SHIFT)
+            | ((handle_index as u32 & HANDLE_INDEX_MASK) << HANDLE_INDEX_SHIFT)
+            | (slot as u32 + 1),
+    )
 }
 
-fn decode(handle: Handle) -> Option<(usize, u32)> {
+fn decode(handle: Handle) -> Option<(usize, usize, usize, u32)> {
     let encoded_slot = (handle.0 & SLOT_MASK) as usize;
-    if encoded_slot == 0 || encoded_slot > MAX_OBJECTS { return None; }
-    Some((encoded_slot - 1, handle.0 >> SLOT_BITS))
+    let handle_index = ((handle.0 >> HANDLE_INDEX_SHIFT) & HANDLE_INDEX_MASK) as usize;
+    let task = ((handle.0 >> TASK_SHIFT) & TASK_MASK) as usize;
+    let generation = handle.0 >> GENERATION_SHIFT;
+    if encoded_slot == 0 || encoded_slot > MAX_OBJECTS || task >= MAX_TASKS {
+        return None;
+    }
+    Some((task, handle_index, encoded_slot - 1, generation))
 }
 
 unsafe fn find_handle(task: usize, handle: Handle) -> Option<(usize, usize)> {
     if task >= MAX_TASKS { return None; }
-    let (object_slot, generation) = decode(handle)?;
+    let (encoded_task, handle_index, object_slot, generation) = decode(handle)?;
+    if encoded_task != task { return None; }
     let tables = addr_of_mut!(HANDLES) as *mut [HandleEntry; HANDLES_PER_TASK];
     let entries = &mut *tables.add(task);
-    for index in 0..HANDLES_PER_TASK {
-        let entry = entries[index];
-        if entry.used && entry.object_slot as usize == object_slot && entry.generation == generation {
-            let objects = addr_of_mut!(OBJECTS) as *mut ObjectSlot;
-            let object = *objects.add(object_slot);
-            if object.used && object.generation == generation {
-                return Some((index, object_slot));
-            }
+    let entry = entries[handle_index];
+    if entry.used && entry.object_slot as usize == object_slot && entry.generation == generation {
+        let objects = addr_of_mut!(OBJECTS) as *mut ObjectSlot;
+        let object = *objects.add(object_slot);
+        if object.used && object.generation == generation {
+            return Some((handle_index, object_slot));
         }
     }
     None
@@ -109,7 +133,7 @@ unsafe fn install_handle(task: usize, object_slot: usize, generation: u32) -> Re
     for index in 0..HANDLES_PER_TASK {
         if !entries[index].used {
             entries[index] = HandleEntry { object_slot: object_slot as u8, generation, used: true };
-            return Ok(encode(object_slot, generation));
+            return Ok(encode(task, index, object_slot, generation));
         }
     }
     Err(ObjectError::HandleTableFull)
