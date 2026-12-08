@@ -98,7 +98,7 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.1.5\n");
+    uart.write_str("Version: 0.1.6\n");
     uart.write_str("--------------------------------\n");
     uart.write_str("[ OK ] ARM64 entry point reached\n");
     uart.write_str("[ OK ] Stack and BSS initialized\n");
@@ -410,6 +410,18 @@ static TASK_A_RESUMED: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
 static DYNAMIC_TASK_RAN: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
+static DYNAMIC_TASK_RUNS: core::sync::atomic::AtomicUsize =
+    core::sync::atomic::AtomicUsize::new(0);
+static REUSE_TASK_STARTED: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+static REUSE_TASK_PASSED: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+static TASK_LIFECYCLE_PASSED: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+static SCHEDULER_BASELINE_PASSED: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+static TASK0_QUANTA_AT_EXIT: core::sync::atomic::AtomicU64 =
+    core::sync::atomic::AtomicU64::new(0);
 static DYNAMIC_TASK_ID: core::sync::atomic::AtomicUsize =
     core::sync::atomic::AtomicUsize::new(usize::MAX);
 static TASK_A_WAKE_SUCCEEDED: core::sync::atomic::AtomicBool =
@@ -443,6 +455,7 @@ extern "C" fn task_b() -> ! {
 
 extern "C" fn dynamically_created_task() -> ! {
     DYNAMIC_TASK_RAN.store(true, core::sync::atomic::Ordering::Release);
+    DYNAMIC_TASK_RUNS.fetch_add(1, core::sync::atomic::Ordering::AcqRel);
     scheduler::exit_current()
 }
 
@@ -466,15 +479,41 @@ extern "C" fn scheduler_monitor() -> ! {
         let lifecycle_passed = task0_state == Some(scheduler::TaskState::Exited)
             && TASK_A_WAKE_SUCCEEDED.load(core::sync::atomic::Ordering::Acquire)
             && TASK_A_RESUMED.load(core::sync::atomic::Ordering::Acquire);
+        if lifecycle_passed {
+            TASK0_QUANTA_AT_EXIT.store(task0_ticks, core::sync::atomic::Ordering::Release);
+            TASK_LIFECYCLE_PASSED.store(true, core::sync::atomic::Ordering::Release);
+        }
+        if ticks >= 30 && a > 0 && b > 0 && scheduler::switch_count() >= 6
+            && task0_ticks > 0 && task1_ticks > 0 && task2_ticks > 0
+        {
+            SCHEDULER_BASELINE_PASSED.store(true, core::sync::atomic::Ordering::Release);
+        }
         let dynamic_id = DYNAMIC_TASK_ID.load(core::sync::atomic::Ordering::Acquire);
         let dynamic_task_exited = dynamic_id != usize::MAX
             && scheduler::task_state(dynamic_id) == Some(scheduler::TaskState::Exited)
             && DYNAMIC_TASK_RAN.load(core::sync::atomic::Ordering::Acquire);
 
-        if ticks >= 30 && a > 0 && b > 0
-            && scheduler::switch_count() >= 6
-            && task0_ticks > 0 && task1_ticks > 0 && task2_ticks > 0
-            && lifecycle_passed && dynamic_task_exited
+        // Reuse an exited task slot only after this monitor task is running
+        // again, proving the exited task has been switched off its own stack.
+        if lifecycle_passed && dynamic_task_exited
+            && !REUSE_TASK_STARTED.swap(true, core::sync::atomic::Ordering::AcqRel)
+        {
+            let before = scheduler::task_count();
+            if scheduler::create_task(dynamically_created_task).is_some() {
+                if scheduler::reused_task_slots() > 0 && scheduler::task_count() == before {
+                    REUSE_TASK_PASSED.store(true, core::sync::atomic::Ordering::Release);
+                }
+            } else {
+                uart.write_str("[FAIL] Exited task slot reuse failed\n");
+                halt();
+            }
+        }
+        let reuse_passed = REUSE_TASK_PASSED.load(core::sync::atomic::Ordering::Acquire)
+            && DYNAMIC_TASK_RUNS.load(core::sync::atomic::Ordering::Acquire) >= 2;
+
+        if SCHEDULER_BASELINE_PASSED.load(core::sync::atomic::Ordering::Acquire)
+            && TASK_LIFECYCLE_PASSED.load(core::sync::atomic::Ordering::Acquire)
+            && dynamic_task_exited && reuse_passed
         {
             timer::stop();
             uart.write_str("[ OK ] Timer IRQ preempted running kernel tasks\n");
@@ -487,12 +526,14 @@ extern "C" fn scheduler_monitor() -> ! {
             uart.write_str("[ OK ] Runtime task creation allocated a task slot\n");
             uart.write_str("[ OK ] Dynamically created task executed\n");
             uart.write_str("[ OK ] Dynamically created task exited cleanly\n");
+            uart.write_str("[ OK ] Exited task slot safely reclaimed and reused\n");
+            uart.write_str("[ OK ] Reused task stack reinitialized\n");
             uart.write_str("Allocated task slots: ");
             uart.write_dec(scheduler::task_count());
             uart.write_str(" / ");
             uart.write_dec(scheduler::MAX_TASKS);
             uart.write_str("\nTask 0 scheduled quanta: ");
-            uart.write_dec(task0_ticks as usize);
+            uart.write_dec(TASK0_QUANTA_AT_EXIT.load(core::sync::atomic::Ordering::Acquire) as usize);
             uart.write_str("\nTask 1 scheduled quanta: ");
             uart.write_dec(task1_ticks as usize);
             uart.write_str("\nTask 2 scheduled quanta: ");
