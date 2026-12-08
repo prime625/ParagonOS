@@ -12,6 +12,7 @@ mod syscall;
 mod ipc;
 mod sync;
 mod object;
+mod process;
 
 core::arch::global_asm!(include_str!("boot.s"));
 core::arch::global_asm!(include_str!("vectors.s"));
@@ -101,7 +102,7 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.1.9\n");
+    uart.write_str("Version: 0.2.0\n");
     uart.write_str("--------------------------------\n");
     uart.write_str("[ OK ] ARM64 entry point reached\n");
     uart.write_str("[ OK ] Stack and BSS initialized\n");
@@ -289,6 +290,18 @@ pub extern "C" fn kernel_main() -> ! {
     }
     uart.write_str("[ OK ] Kernel address-space restored\n");
     uart.write_str("[ OK ] Address-space switching test passed\n");
+
+    // 0.2.0: establish process identity and lifecycle management on top of
+    // the two address-space roots created above. EL0 scheduling is a later step.
+    if !process::self_test(process_a_root, process_b_root) {
+        uart.write_str("[FAIL] Process manager lifecycle self-test failed\n");
+        halt();
+    }
+    uart.write_str("[ OK ] Process manager initialized (8 fixed process slots)\n");
+    uart.write_str("[ OK ] Process IDs and parent-child relationship passed\n");
+    uart.write_str("[ OK ] Process lifecycle transitions passed\n");
+    uart.write_str("[ OK ] Process exit status and wait passed\n");
+    uart.write_str("[ OK ] Process reaping and stale-ID rejection passed\n");
 
     // Initialize and exercise the fixed-region kernel heap.
     if !heap::init() {
