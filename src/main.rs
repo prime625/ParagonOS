@@ -484,7 +484,10 @@ extern "C" fn scheduler_monitor() -> ! {
             TASK_LIFECYCLE_PASSED.store(true, core::sync::atomic::Ordering::Release);
         }
         if ticks >= 30 && a > 0 && b > 0 && scheduler::switch_count() >= 6
-            && task0_ticks > 0 && task1_ticks > 0 && task2_ticks > 0
+            // Task 0's live tick counter is reset when its exited slot is
+            // reused. Use the latched pre-reclamation count instead.
+            && TASK0_QUANTA_AT_EXIT.load(core::sync::atomic::Ordering::Acquire) > 0
+            && task1_ticks > 0 && task2_ticks > 0
         {
             SCHEDULER_BASELINE_PASSED.store(true, core::sync::atomic::Ordering::Release);
         }
