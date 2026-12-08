@@ -56,6 +56,8 @@ static mut CURRENT_TASK: usize = 0;
 static mut INITIALIZED: bool = false;
 static mut ACTIVE: bool = false;
 static SWITCH_COUNT: AtomicU64 = AtomicU64::new(0);
+static TASK_TICKS: [AtomicU64; TASK_COUNT] =
+    [const { AtomicU64::new(0) }; TASK_COUNT];
 
 extern "C" {
     fn start_task_context(context: *mut InterruptContext) -> !;
@@ -104,6 +106,9 @@ pub fn init(entries: [TaskEntry; TASK_COUNT]) -> bool {
         CURRENT_TASK = 0;
         ACTIVE = false;
         SWITCH_COUNT.store(0, Ordering::Release);
+        for ticks in TASK_TICKS.iter() {
+            ticks.store(0, Ordering::Release);
+        }
         INITIALIZED = true;
     }
     true
@@ -138,6 +143,7 @@ pub fn on_timer_tick(context: *mut InterruptContext) -> *mut InterruptContext {
         let tasks = addr_of_mut!(TASKS) as *mut TaskControlBlock;
         (*tasks.add(CURRENT_TASK)).context = context;
         (*tasks.add(CURRENT_TASK)).state = TaskState::Ready;
+        TASK_TICKS[CURRENT_TASK].fetch_add(1, Ordering::AcqRel);
 
         let next = (CURRENT_TASK + 1) % TASK_COUNT;
         CURRENT_TASK = next;
@@ -159,4 +165,25 @@ pub fn task_state(index: usize) -> Option<TaskState> {
         let tasks = addr_of_mut!(TASKS) as *mut TaskControlBlock;
         Some((*tasks.add(index)).state)
     }
+}
+
+
+/// Return the index of the task currently executing on the CPU.
+pub fn current_task_id() -> usize {
+    unsafe { CURRENT_TASK }
+}
+
+/// Number of timer scheduling quanta received by a task since scheduler init.
+/// A quantum is counted when that task is preempted by the scheduler timer.
+pub fn task_ticks(index: usize) -> Option<u64> {
+    if index >= TASK_COUNT {
+        None
+    } else {
+        Some(TASK_TICKS[index].load(Ordering::Acquire))
+    }
+}
+
+/// Number of statically configured kernel tasks.
+pub const fn task_count() -> usize {
+    TASK_COUNT
 }
