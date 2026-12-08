@@ -441,11 +441,20 @@ extern "C" fn task_a() -> ! {
     uart.write_hex(daif);
     uart.write_str("\n");
 
-    // Announce this diagnostic stage before doing any work, so the log proves
-    // whether this exact patch is running even if QEMU is unusually slow.
-    uart.write_str("[DBG] Software-loop diagnostic active\n");
+    // Wait using the architectural physical counter, not a guessed number
+    // of software-loop iterations. The 100 ms window spans ten 100 Hz timer
+    // deadlines, so a functioning IRQ path has ample time to preempt us.
+    uart.write_str("[DBG] Waiting 100 ms for timer IRQ using CNTVCT\n");
+    let diagnostic_window = (cntfrq / 10).max(1);
     let mut diagnostic_counter = 0usize;
-    while diagnostic_counter < 100_000 {
+    loop {
+        let now: u64;
+        unsafe {
+            core::arch::asm!("mrs {0}, CNTVCT_EL0", out(reg) now, options(nomem, nostack, preserves_flags));
+        }
+        if now.wrapping_sub(cntvct_before) >= diagnostic_window {
+            break;
+        }
         diagnostic_counter = diagnostic_counter.wrapping_add(1);
         core::hint::spin_loop();
     }
@@ -468,7 +477,7 @@ extern "C" fn task_a() -> ! {
         let gicc_pmr = unsafe { read_volatile(0x0801_0004 as *const u32) };
         let gicc_hppir = unsafe { read_volatile(0x0801_0018 as *const u32) };
 
-        uart.write_str("[DBG] No scheduler tick after software loop; iterations=");
+        uart.write_str("[DBG] No scheduler tick after 100 ms counter wait; iterations=");
         uart.write_dec(diagnostic_counter);
         uart.write_str("\n[DBG] CNTFRQ_EL0="); uart.write_hex(cntfrq);
         uart.write_str(" CNTVCT before="); uart.write_hex(cntvct_before);
