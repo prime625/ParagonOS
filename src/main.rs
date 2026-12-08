@@ -599,13 +599,20 @@ extern "C" fn scheduler_monitor() -> ! {
     SYNC_SEMAPHORE_PASSED.store(true, core::sync::atomic::Ordering::Release);
     uart.write_str("[SYNCDBG] Monitor semaphore wait completed\n");
 
+    uart.write_str("[SYNCDBG] Semaphore test complete; creating dynamic task\n");
     match scheduler::create_task(dynamically_created_task) {
-        Some(task_id) => DYNAMIC_TASK_ID.store(task_id, core::sync::atomic::Ordering::Release),
+        Some(task_id) => {
+            DYNAMIC_TASK_ID.store(task_id, core::sync::atomic::Ordering::Release);
+            uart.write_str("[SYNCDBG] Dynamic task allocated id=");
+            uart.write_dec(task_id);
+            uart.write_str("\n");
+        },
         None => {
             uart.write_str("[FAIL] Runtime task creation failed\n");
             halt();
         }
     }
+    let mut last_gate_report = 0u64;
     loop {
         let ticks = timer::ticks();
         let a = TASK_A_ITERATIONS.load(core::sync::atomic::Ordering::Acquire);
@@ -656,6 +663,20 @@ extern "C" fn scheduler_monitor() -> ! {
         }
         let reuse_passed = REUSE_TASK_PASSED.load(core::sync::atomic::Ordering::Acquire)
             && DYNAMIC_TASK_RUNS.load(core::sync::atomic::Ordering::Acquire) >= 2;
+
+        if ticks >= last_gate_report + 10 {
+            last_gate_report = ticks;
+            uart.write_str("[SYNCDBG] gates ticks="); uart.write_dec(ticks as usize);
+            uart.write_str(" baseline="); uart.write_dec(SCHEDULER_BASELINE_PASSED.load(core::sync::atomic::Ordering::Acquire) as usize);
+            uart.write_str(" lifecycle="); uart.write_dec(TASK_LIFECYCLE_PASSED.load(core::sync::atomic::Ordering::Acquire) as usize);
+            uart.write_str(" dyn_id="); uart.write_dec(dynamic_id);
+            uart.write_str(" dyn_state="); uart.write_dec(match scheduler::task_state(dynamic_id) { Some(scheduler::TaskState::Ready) => 0, Some(scheduler::TaskState::Running) => 1, Some(scheduler::TaskState::Blocked) => 2, Some(scheduler::TaskState::Exited) => 3, _ => 4 });
+            uart.write_str(" dyn_runs="); uart.write_dec(DYNAMIC_TASK_RUNS.load(core::sync::atomic::Ordering::Acquire));
+            uart.write_str(" reuse="); uart.write_dec(reuse_passed as usize);
+            uart.write_str(" task0_latched="); uart.write_dec(TASK0_QUANTA_AT_EXIT.load(core::sync::atomic::Ordering::Acquire) as usize);
+            uart.write_str(" ticks(A/B/M)="); uart.write_dec(task0_ticks as usize); uart.write_str("/"); uart.write_dec(task1_ticks as usize); uart.write_str("/"); uart.write_dec(task2_ticks as usize);
+            uart.write_str("\n");
+        }
 
         if SCHEDULER_BASELINE_PASSED.load(core::sync::atomic::Ordering::Acquire)
             && TASK_LIFECYCLE_PASSED.load(core::sync::atomic::Ordering::Acquire)
