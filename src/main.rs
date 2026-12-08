@@ -474,6 +474,12 @@ extern "C" fn scheduler_monitor() -> ! {
     let mut last_reported_bucket = 0u64;
     loop {
         let ticks = timer::ticks();
+        let a = TASK_A_ITERATIONS.load(core::sync::atomic::Ordering::Acquire);
+        let b = TASK_B_ITERATIONS.load(core::sync::atomic::Ordering::Acquire);
+        let task0_ticks = scheduler::task_ticks(0).unwrap_or(0);
+        let task1_ticks = scheduler::task_ticks(1).unwrap_or(0);
+        let task2_ticks = scheduler::task_ticks(2).unwrap_or(0);
+        let task0_state = scheduler::task_state(0);
         let report_bucket = ticks / 10;
         if report_bucket > last_reported_bucket && last_reported_bucket < 6 {
             last_reported_bucket = report_bucket;
@@ -554,12 +560,6 @@ extern "C" fn scheduler_monitor() -> ! {
             uart.write_dec((task2_ticks > 0) as usize);
             uart.write_str("\n");
         }
-        let a = TASK_A_ITERATIONS.load(core::sync::atomic::Ordering::Acquire);
-        let b = TASK_B_ITERATIONS.load(core::sync::atomic::Ordering::Acquire);
-        let task0_ticks = scheduler::task_ticks(0).unwrap_or(0);
-        let task1_ticks = scheduler::task_ticks(1).unwrap_or(0);
-        let task2_ticks = scheduler::task_ticks(2).unwrap_or(0);
-        let task0_state = scheduler::task_state(0);
         let lifecycle_passed = task0_state == Some(scheduler::TaskState::Exited)
             && TASK_A_WAKE_SUCCEEDED.load(core::sync::atomic::Ordering::Acquire)
             && TASK_A_RESUMED.load(core::sync::atomic::Ordering::Acquire);
