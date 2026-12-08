@@ -9,6 +9,7 @@ mod heap;
 mod timer;
 mod scheduler;
 mod syscall;
+mod ipc;
 
 core::arch::global_asm!(include_str!("boot.s"));
 core::arch::global_asm!(include_str!("vectors.s"));
@@ -98,7 +99,7 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.1.6\n");
+    uart.write_str("Version: 0.1.7\n");
     uart.write_str("--------------------------------\n");
     uart.write_str("[ OK ] ARM64 entry point reached\n");
     uart.write_str("[ OK ] Stack and BSS initialized\n");
@@ -426,6 +427,12 @@ static DYNAMIC_TASK_ID: core::sync::atomic::AtomicUsize =
     core::sync::atomic::AtomicUsize::new(usize::MAX);
 static TASK_A_WAKE_SUCCEEDED: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
+static IPC_MESSAGE_SENT: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+static IPC_MESSAGE_SEND_FAILED: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+static IPC_TEST_PASSED: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
 
 extern "C" fn task_a() -> ! {
     // First prove this task has been preempted at least once, then block.
@@ -449,6 +456,21 @@ extern "C" fn task_b() -> ! {
                 TASK_A_WAKE_SUCCEEDED.store(true, core::sync::atomic::Ordering::Release);
             }
         }
+        // The monitor blocks in receive_blocking() first. Send only after its
+        // BLOCKED state is visible, proving the IPC wakeup path.
+        if scheduler::task_state(2) == Some(scheduler::TaskState::Blocked)
+            && !IPC_MESSAGE_SENT.load(core::sync::atomic::Ordering::Acquire)
+            && !IPC_MESSAGE_SEND_FAILED.load(core::sync::atomic::Ordering::Acquire)
+        {
+            const IPC_TEST_TAG: u64 = 0x5041_5241_474F_4E31;
+            let payload = [0x4950_435F_4F4B, 0x0170_0001];
+            // Publish the one-shot attempt before send() can wake the receiver
+            // and allow it to run on the next timer interrupt.
+            IPC_MESSAGE_SENT.store(true, core::sync::atomic::Ordering::Release);
+            if ipc::send(2, IPC_TEST_TAG, &payload).is_err() {
+                IPC_MESSAGE_SEND_FAILED.store(true, core::sync::atomic::Ordering::Release);
+            }
+        }
         core::hint::spin_loop();
     }
 }
@@ -461,6 +483,28 @@ extern "C" fn dynamically_created_task() -> ! {
 
 extern "C" fn scheduler_monitor() -> ! {
     let uart = Uart;
+    // Task B waits until this task is BLOCKED, then sends the test message.
+    let received = match ipc::receive_blocking() {
+        Ok(message) => message,
+        Err(_) => {
+            uart.write_str("[FAIL] IPC blocking receive failed\n");
+            halt();
+        }
+    };
+    const IPC_TEST_TAG: u64 = 0x5041_5241_474F_4E31;
+    let ipc_valid = received.sender == 1
+        && received.tag == IPC_TEST_TAG
+        && received.len == 2
+        && received.data[0] == 0x4950_435F_4F4B
+        && received.data[1] == 0x0170_0001
+        && IPC_MESSAGE_SENT.load(core::sync::atomic::Ordering::Acquire)
+        && !IPC_MESSAGE_SEND_FAILED.load(core::sync::atomic::Ordering::Acquire);
+    if !ipc_valid {
+        uart.write_str("[FAIL] IPC message validation failed\n");
+        halt();
+    }
+    IPC_TEST_PASSED.store(true, core::sync::atomic::Ordering::Release);
+
     match scheduler::create_task(dynamically_created_task) {
         Some(task_id) => DYNAMIC_TASK_ID.store(task_id, core::sync::atomic::Ordering::Release),
         None => {
@@ -522,6 +566,7 @@ extern "C" fn scheduler_monitor() -> ! {
         if SCHEDULER_BASELINE_PASSED.load(core::sync::atomic::Ordering::Acquire)
             && TASK_LIFECYCLE_PASSED.load(core::sync::atomic::Ordering::Acquire)
             && dynamic_task_exited && reuse_passed
+            && IPC_TEST_PASSED.load(core::sync::atomic::Ordering::Acquire)
         {
             timer::stop();
             uart.write_str("[ OK ] Timer IRQ preempted running kernel tasks\n");
@@ -536,6 +581,9 @@ extern "C" fn scheduler_monitor() -> ! {
             uart.write_str("[ OK ] Dynamically created task exited cleanly\n");
             uart.write_str("[ OK ] Exited task slot safely reclaimed and reused\n");
             uart.write_str("[ OK ] Reused task stack reinitialized\n");
+            uart.write_str("[ OK ] IPC message queued for blocked task\n");
+            uart.write_str("[ OK ] Blocking IPC receive woke successfully\n");
+            uart.write_str("[ OK ] IPC message payload validated\n");
             uart.write_str("Allocated task slots: ");
             uart.write_dec(scheduler::task_count());
             uart.write_str(" / ");
