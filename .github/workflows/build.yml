@@ -54,7 +54,7 @@ jobs:
           echo "QEMU observation-window exit status: $qemu_status"
 
           required_markers=(
-            "Version: 0.2.0"
+            "Version: 0.2.1"
             "[ OK ] MMU enabled at EL1"
             "[ OK ] Frame allocation test passed"
             "[ OK ] Frame deallocation test passed"
@@ -74,6 +74,11 @@ jobs:
             "[ OK ] Process lifecycle transitions passed"
             "[ OK ] Process exit status and wait passed"
             "[ OK ] Process reaping and stale-ID rejection passed"
+            "[ OK ] Private process user pages mapped"
+            "[ OK ] User pages have EL0 read/write and execute-never permissions"
+            "[ OK ] Kernel identity mappings remain EL0-inaccessible"
+            "[ OK ] Same virtual address resolves to process-private frames"
+            "[ OK ] Process address-space data isolation test passed"
             "[ OK ] Kernel heap initialized (64 KiB fixed region)"
             "[ OK ] Kernel heap alignment test passed"
             "[ OK ] Kernel heap data integrity test passed"
@@ -131,7 +136,7 @@ jobs:
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-0.2.0
+          name: paragonos-0.2.1
           path: build-output/
           if-no-files-found: error
           retention-days: 14
