@@ -929,8 +929,22 @@ pub extern "C" fn irq_handler(
 #[no_mangle]
 pub extern "C" fn exception_handler(vector: u64) -> ! {
     let uart = Uart;
+    let esr: u64;
+    let elr: u64;
+    let far: u64;
+    unsafe {
+        core::arch::asm!("mrs {0}, ESR_EL1", out(reg) esr, options(nomem, nostack, preserves_flags));
+        core::arch::asm!("mrs {0}, ELR_EL1", out(reg) elr, options(nomem, nostack, preserves_flags));
+        core::arch::asm!("mrs {0}, FAR_EL1", out(reg) far, options(nomem, nostack, preserves_flags));
+    }
     uart.write_str("\n[ EXCEPTION ] AArch64 vector index: ");
     uart.write_hex(vector);
+    uart.write_str("\nESR_EL1: ");
+    uart.write_hex(esr);
+    uart.write_str("\nELR_EL1: ");
+    uart.write_hex(elr);
+    uart.write_str("\nFAR_EL1: ");
+    uart.write_hex(far);
     uart.write_str("\nKernel halted.\n");
     halt()
 }
