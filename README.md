@@ -81,7 +81,7 @@ should implement private user mappings and scheduler/address-space switching
 together, before enabling general user processes.
 
 
-# ParagonOS 0.2.1 — Private Process Memory Foundation
+# ParagonOS 0.2.2 — Scheduler-Integrated Processes
 
 This milestone adds a bounded private user-memory window to the two bootstrap
 process address spaces. Each process maps the same user virtual address to a
@@ -93,3 +93,8 @@ private to each address space.
 Scope note: this is a two-address-space isolation foundation, not yet a general
 virtual-memory area manager, dynamic page-table allocator, ELF loader, or full
 user-process scheduler. Those are subsequent milestones.
+
+
+## 0.2.2 — Scheduler-integrated processes
+
+The scheduler can bind task contexts to process IDs and their private address-space roots. On each timer-driven context switch, the kernel updates the process Ready/Running state and installs the selected process's TTBR0_EL1 root. Kernel-only tasks run with the bootstrap kernel root. This milestone still schedules EL1 task contexts; independently resumable EL0 process contexts and process-aware SVC handling are subsequent milestones. The implementation remains single-core.
