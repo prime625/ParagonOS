@@ -538,6 +538,20 @@ extern "C" fn scheduler_monitor() -> ! {
             uart.write_dec(dbg_dynamic_state);
             uart.write_str(" task_count=");
             uart.write_dec(scheduler::task_count());
+            uart.write_str(" task0_latched_quanta=");
+            uart.write_dec(TASK0_QUANTA_AT_EXIT.load(core::sync::atomic::Ordering::Acquire) as usize);
+            uart.write_str(" baseline_parts(ticks/Aiter/Biter/switches/Bticks/Mticks)=");
+            uart.write_dec((ticks >= 30) as usize);
+            uart.write_byte(b'/');
+            uart.write_dec((a > 0) as usize);
+            uart.write_byte(b'/');
+            uart.write_dec((b > 0) as usize);
+            uart.write_byte(b'/');
+            uart.write_dec((scheduler::switch_count() >= 6) as usize);
+            uart.write_byte(b'/');
+            uart.write_dec((task1_ticks > 0) as usize);
+            uart.write_byte(b'/');
+            uart.write_dec((task2_ticks > 0) as usize);
             uart.write_str("\n");
         }
         let a = TASK_A_ITERATIONS.load(core::sync::atomic::Ordering::Acquire);
@@ -550,6 +564,18 @@ extern "C" fn scheduler_monitor() -> ! {
             && TASK_A_WAKE_SUCCEEDED.load(core::sync::atomic::Ordering::Acquire)
             && TASK_A_RESUMED.load(core::sync::atomic::Ordering::Acquire);
         if lifecycle_passed {
+            let previous_latched = TASK0_QUANTA_AT_EXIT.load(core::sync::atomic::Ordering::Acquire);
+            if previous_latched == 0 {
+                uart.write_str("\n[MONDBG] Latching Task A quanta at exit: live_ticks=");
+                uart.write_dec(task0_ticks as usize);
+                uart.write_str(" state_exited=");
+                uart.write_dec((task0_state == Some(scheduler::TaskState::Exited)) as usize);
+                uart.write_str(" resumed=");
+                uart.write_dec(TASK_A_RESUMED.load(core::sync::atomic::Ordering::Acquire) as usize);
+                uart.write_str(" woke=");
+                uart.write_dec(TASK_A_WAKE_SUCCEEDED.load(core::sync::atomic::Ordering::Acquire) as usize);
+                uart.write_str("\n");
+            }
             TASK0_QUANTA_AT_EXIT.store(task0_ticks, core::sync::atomic::Ordering::Release);
             TASK_LIFECYCLE_PASSED.store(true, core::sync::atomic::Ordering::Release);
         }
