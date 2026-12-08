@@ -1,17 +1,17 @@
 //! Fixed-capacity, single-core preemptive scheduler for the QEMU virt target.
 //!
-//! This milestone adds task lifecycle states and an internal idle context.
-//! Tasks still use statically allocated EL1 stacks; dynamic task creation,
-//! reclamation, SMP, and user-process scheduling are not implemented yet.
+//! Runtime task creation uses a bounded pool of statically reserved EL1 stacks.
+//! Slot reclamation/reuse, SMP, and user-process scheduling remain future work.
 
 use core::mem::size_of;
 use core::ptr::{addr_of_mut, null_mut};
 use core::sync::atomic::{AtomicU64, Ordering};
 
 /// Number of externally visible kernel tasks supplied to `init`.
-pub const TASK_COUNT: usize = 3;
-const IDLE_TASK_ID: usize = TASK_COUNT;
-const INTERNAL_TASK_COUNT: usize = TASK_COUNT + 1;
+pub const INITIAL_TASK_COUNT: usize = 3;
+pub const MAX_TASKS: usize = 8;
+const IDLE_TASK_ID: usize = MAX_TASKS;
+const INTERNAL_TASK_COUNT: usize = MAX_TASKS + 1;
 const STACK_SIZE: usize = 16 * 1024;
 
 /// Must exactly match the frame layout saved/restored by `vectors.s`.
@@ -34,6 +34,7 @@ pub enum TaskState {
     Running = 1,
     Blocked = 2,
     Exited = 3,
+    Unused = 4,
 }
 
 #[derive(Clone, Copy)]
@@ -43,7 +44,7 @@ struct TaskControlBlock {
 }
 
 impl TaskControlBlock {
-    const EMPTY: Self = Self { context: null_mut(), state: TaskState::Ready };
+    const EMPTY: Self = Self { context: null_mut(), state: TaskState::Unused };
 }
 
 #[derive(Clone, Copy)]
@@ -58,8 +59,8 @@ static mut CURRENT_TASK: usize = 0;
 static mut INITIALIZED: bool = false;
 static mut ACTIVE: bool = false;
 static SWITCH_COUNT: AtomicU64 = AtomicU64::new(0);
-static TASK_TICKS: [AtomicU64; TASK_COUNT] =
-    [const { AtomicU64::new(0) }; TASK_COUNT];
+static TASK_TICKS: [AtomicU64; MAX_TASKS] =
+    [const { AtomicU64::new(0) }; MAX_TASKS];
 
 extern "C" {
     fn start_task_context(context: *mut InterruptContext) -> !;
@@ -106,7 +107,7 @@ unsafe fn build_context(stack_index: usize, entry: TaskEntry) -> *mut InterruptC
 }
 
 /// Initialize the fixed kernel tasks and the private internal idle task.
-pub fn init(entries: [TaskEntry; TASK_COUNT]) -> bool {
+pub fn init(entries: [TaskEntry; INITIAL_TASK_COUNT]) -> bool {
     let daif = disable_irq();
     let result = unsafe {
         if INITIALIZED {
@@ -114,7 +115,7 @@ pub fn init(entries: [TaskEntry; TASK_COUNT]) -> bool {
             return false;
         }
         let tasks = addr_of_mut!(TASKS) as *mut TaskControlBlock;
-        for index in 0..TASK_COUNT {
+        for index in 0..INITIAL_TASK_COUNT {
             tasks.add(index).write(TaskControlBlock {
                 context: build_context(index, entries[index]),
                 state: TaskState::Ready,
@@ -158,7 +159,7 @@ pub fn on_timer_tick(context: *mut InterruptContext) -> *mut InterruptContext {
         let current = CURRENT_TASK;
         (*tasks.add(current)).context = context;
         if (*tasks.add(current)).state == TaskState::Running {
-            if current < TASK_COUNT {
+            if current < MAX_TASKS {
                 TASK_TICKS[current].fetch_add(1, Ordering::AcqRel);
             }
             (*tasks.add(current)).state = TaskState::Ready;
@@ -190,7 +191,7 @@ pub fn block_current() {
     let daif = disable_irq();
     let task_id = unsafe { CURRENT_TASK };
     unsafe {
-        if ACTIVE && task_id < TASK_COUNT {
+        if ACTIVE && task_id < MAX_TASKS {
             let tasks = addr_of_mut!(TASKS) as *mut TaskControlBlock;
             (*tasks.add(task_id)).state = TaskState::Blocked;
         }
@@ -205,7 +206,7 @@ pub fn block_current() {
 
 /// Wake a blocked ordinary task. Returns false for invalid/non-blocked IDs.
 pub fn wake_task(task_id: usize) -> bool {
-    if task_id >= TASK_COUNT { return false; }
+    if task_id >= MAX_TASKS { return false; }
     let daif = disable_irq();
     let woke = unsafe {
         let tasks = addr_of_mut!(TASKS) as *mut TaskControlBlock;
@@ -222,7 +223,7 @@ pub fn wake_task(task_id: usize) -> bool {
 pub fn exit_current() -> ! {
     let daif = disable_irq();
     unsafe {
-        if ACTIVE && CURRENT_TASK < TASK_COUNT {
+        if ACTIVE && CURRENT_TASK < MAX_TASKS {
             let tasks = addr_of_mut!(TASKS) as *mut TaskControlBlock;
             (*tasks.add(CURRENT_TASK)).state = TaskState::Exited;
         }
@@ -234,17 +235,58 @@ pub fn exit_current() -> ! {
 pub fn switch_count() -> u64 { SWITCH_COUNT.load(Ordering::Acquire) }
 
 pub fn task_state(index: usize) -> Option<TaskState> {
-    if index >= TASK_COUNT { return None; }
+    if index >= MAX_TASKS { return None; }
     unsafe {
         let tasks = addr_of_mut!(TASKS) as *mut TaskControlBlock;
-        Some((*tasks.add(index)).state)
+        let state = (*tasks.add(index)).state;
+        if state == TaskState::Unused { None } else { Some(state) }
     }
 }
 
 pub fn current_task_id() -> usize { unsafe { CURRENT_TASK } }
 
 pub fn task_ticks(index: usize) -> Option<u64> {
-    if index >= TASK_COUNT { None } else { Some(TASK_TICKS[index].load(Ordering::Acquire)) }
+    if index >= MAX_TASKS { None } else { Some(TASK_TICKS[index].load(Ordering::Acquire)) }
 }
 
-pub const fn task_count() -> usize { TASK_COUNT }
+/// Create a task at runtime using an unused, statically reserved task slot/stack.
+/// Slots are bounded by MAX_TASKS; exited slots are not yet reclaimed/reused.
+pub fn create_task(entry: TaskEntry) -> Option<usize> {
+    let daif = disable_irq();
+    let created = unsafe {
+        if !INITIALIZED {
+            None
+        } else {
+            let tasks = addr_of_mut!(TASKS) as *mut TaskControlBlock;
+            let mut free_slot = None;
+            for index in 0..MAX_TASKS {
+                if (*tasks.add(index)).state == TaskState::Unused {
+                    free_slot = Some(index);
+                    break;
+                }
+            }
+            if let Some(index) = free_slot {
+                (*tasks.add(index)).context = build_context(index, entry);
+                (*tasks.add(index)).state = TaskState::Ready;
+            }
+            free_slot
+        }
+    };
+    restore_daif(daif);
+    created
+}
+
+/// Number of task slots that have been allocated, including exited tasks.
+pub fn task_count() -> usize {
+    let daif = disable_irq();
+    let count = unsafe {
+        let tasks = addr_of_mut!(TASKS) as *mut TaskControlBlock;
+        let mut count = 0;
+        for index in 0..MAX_TASKS {
+            if (*tasks.add(index)).state != TaskState::Unused { count += 1; }
+        }
+        count
+    };
+    restore_daif(daif);
+    count
+}
