@@ -98,7 +98,7 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.1.0\n");
+    uart.write_str("Version: 0.1.4\n");
     uart.write_str("--------------------------------\n");
     uart.write_str("[ OK ] ARM64 entry point reached\n");
     uart.write_str("[ OK ] Stack and BSS initialized\n");
@@ -388,7 +388,7 @@ pub extern "C" fn kernel_main() -> ! {
         uart.write_str("[FAIL] Kernel task scheduler initialization failed\n");
         halt();
     }
-    uart.write_str("[ OK ] Three kernel task contexts initialized\n");
+    uart.write_str("[ OK ] Three kernel task contexts and idle context initialized\n");
     uart.write_str("[ OK ] Independent task stacks allocated\n");
 
     if !timer::start_masked() {
@@ -406,25 +406,39 @@ static TASK_A_ITERATIONS: core::sync::atomic::AtomicU64 =
     core::sync::atomic::AtomicU64::new(0);
 static TASK_B_ITERATIONS: core::sync::atomic::AtomicU64 =
     core::sync::atomic::AtomicU64::new(0);
+static TASK_A_RESUMED: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+static TASK_A_WAKE_SUCCEEDED: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
 
 extern "C" fn task_a() -> ! {
-    loop {
+    // First prove this task has been preempted at least once, then block.
+    while scheduler::task_ticks(0).unwrap_or(0) == 0 {
         TASK_A_ITERATIONS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         core::hint::spin_loop();
     }
+    // Task 1 will wake task 0 after observing its BLOCKED state.
+    scheduler::block_current();
+    TASK_A_RESUMED.store(true, core::sync::atomic::Ordering::Release);
+    scheduler::exit_current()
 }
 
 extern "C" fn task_b() -> ! {
     loop {
         TASK_B_ITERATIONS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        if scheduler::task_state(0) == Some(scheduler::TaskState::Blocked)
+            && !TASK_A_WAKE_SUCCEEDED.load(core::sync::atomic::Ordering::Acquire)
+        {
+            if scheduler::wake_task(0) {
+                TASK_A_WAKE_SUCCEEDED.store(true, core::sync::atomic::Ordering::Release);
+            }
+        }
         core::hint::spin_loop();
     }
 }
 
 extern "C" fn scheduler_monitor() -> ! {
     let uart = Uart;
-    // The monitor is itself scheduled like the other tasks. It waits until
-    // timer IRQs have repeatedly preempted the CPU and both worker tasks ran.
     loop {
         let ticks = timer::ticks();
         let a = TASK_A_ITERATIONS.load(core::sync::atomic::Ordering::Acquire);
@@ -432,18 +446,24 @@ extern "C" fn scheduler_monitor() -> ! {
         let task0_ticks = scheduler::task_ticks(0).unwrap_or(0);
         let task1_ticks = scheduler::task_ticks(1).unwrap_or(0);
         let task2_ticks = scheduler::task_ticks(2).unwrap_or(0);
-        if ticks >= 30
-            && a > 0
-            && b > 0
+        let task0_state = scheduler::task_state(0);
+        let lifecycle_passed = task0_state == Some(scheduler::TaskState::Exited)
+            && TASK_A_WAKE_SUCCEEDED.load(core::sync::atomic::Ordering::Acquire)
+            && TASK_A_RESUMED.load(core::sync::atomic::Ordering::Acquire);
+
+        if ticks >= 30 && a > 0 && b > 0
             && scheduler::switch_count() >= 6
-            && task0_ticks > 0
-            && task1_ticks > 0
-            && task2_ticks > 0
+            && task0_ticks > 0 && task1_ticks > 0 && task2_ticks > 0
+            && lifecycle_passed
         {
             timer::stop();
             uart.write_str("[ OK ] Timer IRQ preempted running kernel tasks\n");
             uart.write_str("[ OK ] Round-robin context switching passed\n");
             uart.write_str("[ OK ] Per-task scheduler accounting passed\n");
+            uart.write_str("[ OK ] Task BLOCKED state entered\n");
+            uart.write_str("[ OK ] Blocked task successfully awakened\n");
+            uart.write_str("[ OK ] Task resumed after wakeup\n");
+            uart.write_str("[ OK ] EXITED task removed from scheduling\n");
             uart.write_str("Task 0 scheduled quanta: ");
             uart.write_dec(task0_ticks as usize);
             uart.write_str("\nTask 1 scheduled quanta: ");
@@ -451,16 +471,14 @@ extern "C" fn scheduler_monitor() -> ! {
             uart.write_str("\nTask 2 scheduled quanta: ");
             uart.write_dec(task2_ticks as usize);
             uart.write_str("\n");
-            uart.write_str("[ OK ] Task A executed\n");
-            uart.write_str("[ OK ] Task B executed\n");
-            uart.write_str("Timer ticks received: ");
-            uart.write_dec(ticks as usize);
-            uart.write_str("\nScheduler context switches: ");
-            uart.write_dec(scheduler::switch_count() as usize);
-            uart.write_str("\nTask A iterations: ");
+            uart.write_str("Task A iterations: ");
             uart.write_dec(a as usize);
             uart.write_str("\nTask B iterations: ");
             uart.write_dec(b as usize);
+            uart.write_str("\nTimer ticks received: ");
+            uart.write_dec(ticks as usize);
+            uart.write_str("\nScheduler context switches: ");
+            uart.write_dec(scheduler::switch_count() as usize);
             uart.write_str("\n\nPARAGONOS KERNEL INITIALIZED\nSystem is running.\n");
             halt();
         }
