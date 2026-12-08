@@ -37,6 +37,29 @@ fn read_u16(b: &[u8], o: usize) -> Result<u16, ElfError> {
     Ok(u16::from_le_bytes([s[0],s[1]]))
 }
 
+// Keep early-kernel ELF memory operations scalar. The kernel has not yet
+// enabled FP/ASIMD access or implemented SIMD register context switching.
+// Volatile byte accesses prevent LLVM from replacing these loops with NEON
+// vector loads/stores, which would trap while CPACR_EL1.FPEN is zero.
+unsafe fn zero_bytes_scalar(dst: *mut u8, len: usize) {
+    for i in 0..len {
+        core::ptr::write_volatile(dst.add(i), 0);
+    }
+}
+
+unsafe fn copy_bytes_scalar(dst: *mut u8, src: *const u8, len: usize) {
+    for i in 0..len {
+        let byte = core::ptr::read_volatile(src.add(i));
+        core::ptr::write_volatile(dst.add(i), byte);
+    }
+}
+
+fn write_test_bytes(dst: *mut u8, offset: usize, bytes: &[u8]) {
+    for (i, byte) in bytes.iter().enumerate() {
+        unsafe { core::ptr::write_volatile(dst.add(offset + i), *byte); }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Segment { offset: usize, vaddr: usize, filesz: usize, memsz: usize, flags: u32 }
 
@@ -119,8 +142,8 @@ pub fn load(root: usize, image: &[u8]) -> Result<LoadedImage, ElfError> {
     for seg in &segments[..count] {
         unsafe {
             let dst = seg.vaddr as *mut u8;
-            core::ptr::write_bytes(dst, 0, seg.memsz);
-            core::ptr::copy_nonoverlapping(image.as_ptr().add(seg.offset), dst, seg.filesz);
+            zero_bytes_scalar(dst, seg.memsz);
+            copy_bytes_scalar(dst, image.as_ptr().add(seg.offset), seg.filesz);
         }
     }
     unsafe {
@@ -139,35 +162,48 @@ pub fn validation_self_test() -> bool {
 /// Build a tiny in-memory AArch64 ELF64 executable and exercise PT_LOAD mapping,
 /// file copying, BSS zero-fill, entry validation and restoration of TTBR0.
 pub fn loader_self_test(root: usize) -> bool {
-    let mut image = [0u8; 0x1004];
-    image[0..4].copy_from_slice(b"\x7fELF");
-    image[4] = 2; image[5] = 1; image[6] = 1;
-    image[16..18].copy_from_slice(&ET_EXEC.to_le_bytes());
-    image[18..20].copy_from_slice(&EM_AARCH64.to_le_bytes());
-    image[20..24].copy_from_slice(&1u32.to_le_bytes());
+    // Avoid `[0; N]` and slice copy helpers here: optimized implementations
+    // may use SIMD even when the kernel has not enabled FP/ASIMD access.
+    let mut image_storage = core::mem::MaybeUninit::<[u8; 0x1004]>::uninit();
+    let image_ptr = image_storage.as_mut_ptr() as *mut u8;
+    unsafe { zero_bytes_scalar(image_ptr, 0x1004); }
+    write_test_bytes(image_ptr, 0, b"\x7fELF");
+    write_test_bytes(image_ptr, 4, &[2, 1, 1]);
+    write_test_bytes(image_ptr, 16, &ET_EXEC.to_le_bytes());
+    write_test_bytes(image_ptr, 18, &EM_AARCH64.to_le_bytes());
+    write_test_bytes(image_ptr, 20, &1u32.to_le_bytes());
     let va = memory::PROCESS_USER_VA + 0x10000;
-    image[24..32].copy_from_slice(&(va as u64).to_le_bytes());
-    image[32..40].copy_from_slice(&(ELF_HEADER_SIZE as u64).to_le_bytes());
-    image[52..54].copy_from_slice(&(ELF_HEADER_SIZE as u16).to_le_bytes());
-    image[54..56].copy_from_slice(&(PROGRAM_HEADER_SIZE as u16).to_le_bytes());
-    image[56..58].copy_from_slice(&1u16.to_le_bytes());
+    write_test_bytes(image_ptr, 24, &(va as u64).to_le_bytes());
+    write_test_bytes(image_ptr, 32, &(ELF_HEADER_SIZE as u64).to_le_bytes());
+    write_test_bytes(image_ptr, 52, &(ELF_HEADER_SIZE as u16).to_le_bytes());
+    write_test_bytes(image_ptr, 54, &(PROGRAM_HEADER_SIZE as u16).to_le_bytes());
+    write_test_bytes(image_ptr, 56, &1u16.to_le_bytes());
     let p = ELF_HEADER_SIZE;
-    image[p..p+4].copy_from_slice(&PT_LOAD.to_le_bytes());
-    image[p+4..p+8].copy_from_slice(&(PF_X).to_le_bytes());
-    image[p+8..p+16].copy_from_slice(&(0x1000u64).to_le_bytes());
-    image[p+16..p+24].copy_from_slice(&(va as u64).to_le_bytes());
-    image[p+32..p+40].copy_from_slice(&(4u64).to_le_bytes());
-    image[p+40..p+48].copy_from_slice(&(16u64).to_le_bytes());
-    image[p+48..p+56].copy_from_slice(&(0x1000u64).to_le_bytes());
-    image[0x1000..0x1004].copy_from_slice(&[0xC0,0x03,0x5F,0xD6]);
+    write_test_bytes(image_ptr, p, &PT_LOAD.to_le_bytes());
+    write_test_bytes(image_ptr, p+4, &PF_X.to_le_bytes());
+    write_test_bytes(image_ptr, p+8, &0x1000u64.to_le_bytes());
+    write_test_bytes(image_ptr, p+16, &(va as u64).to_le_bytes());
+    write_test_bytes(image_ptr, p+32, &4u64.to_le_bytes());
+    write_test_bytes(image_ptr, p+40, &16u64.to_le_bytes());
+    write_test_bytes(image_ptr, p+48, &0x1000u64.to_le_bytes());
+    write_test_bytes(image_ptr, 0x1000, &[0xC0,0x03,0x5F,0xD6]);
+    let image = unsafe { image_storage.assume_init() };
     let loaded = match load(root, &image) { Ok(v) => v, Err(_) => return false };
     if loaded.entry != va || loaded.segments != 1 || loaded.pages != 1
         || !unsafe { memory::process_elf_page_permissions_valid(root, va, false, true) } { return false; }
     let previous = memory::current_address_space_root();
     if !unsafe { memory::switch_address_space(root) } { return false; }
     let valid = unsafe {
-        let bytes = core::slice::from_raw_parts(va as *const u8, 16);
-        bytes[0..4] == [0xC0,0x03,0x5F,0xD6] && bytes[4..16].iter().all(|b| *b == 0)
+        let bytes = va as *const u8;
+        let expected = [0xC0u8, 0x03, 0x5F, 0xD6];
+        let mut matches = true;
+        for i in 0..4 {
+            if core::ptr::read_volatile(bytes.add(i)) != expected[i] { matches = false; }
+        }
+        for i in 4..16 {
+            if core::ptr::read_volatile(bytes.add(i)) != 0 { matches = false; }
+        }
+        matches
     };
     unsafe { let _ = memory::switch_address_space(previous); }
     valid
