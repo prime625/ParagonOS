@@ -81,7 +81,7 @@ should implement private user mappings and scheduler/address-space switching
 together, before enabling general user processes.
 
 
-# ParagonOS 0.2.2 — Scheduler-Integrated Processes
+# ParagonOS 0.2.3 — Scheduler-Integrated Processes
 
 This milestone adds a bounded private user-memory window to the two bootstrap
 process address spaces. Each process maps the same user virtual address to a
@@ -95,6 +95,16 @@ virtual-memory area manager, dynamic page-table allocator, ELF loader, or full
 user-process scheduler. Those are subsequent milestones.
 
 
-## 0.2.2 — Scheduler-integrated processes
+## 0.2.3 — Scheduler-integrated processes
 
 The scheduler can bind task contexts to process IDs and their private address-space roots. On each timer-driven context switch, the kernel updates the process Ready/Running state and installs the selected process's TTBR0_EL1 root. Kernel-only tasks run with the bootstrap kernel root. This milestone still schedules EL1 task contexts; independently resumable EL0 process contexts and process-aware SVC handling are subsequent milestones. The implementation remains single-core.
+
+
+## 0.2.3 — Process-aware system calls
+
+Adds process-aware SVC queries for the current process ID, parent process ID,
+process state, and exit status of an already-exited process. Process identity is
+obtained from the currently scheduled task; kernel-only tasks receive `-ESRCH`.
+The syscall ABI uses `x8` for the syscall number, `x0` for the first argument
+and result, and `SVC #0`. This milestone does not yet provide a general user
+pointer validation/copy layer or independently scheduled EL0 contexts.
