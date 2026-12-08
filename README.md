@@ -108,3 +108,15 @@ obtained from the currently scheduled task; kernel-only tasks receive `-ESRCH`.
 The syscall ABI uses `x8` for the syscall number, `x0` for the first argument
 and result, and `SVC #0`. This milestone does not yet provide a general user
 pointer validation/copy layer or independently scheduled EL0 contexts.
+
+
+## 0.2.4 — ELF64 loader foundation
+
+Adds a bounded ELF64 little-endian AArch64 `ET_EXEC` loader for the two
+bootstrap process address spaces. It validates ELF/program headers, accepts
+`PT_LOAD` segments inside the 2 MiB private user window, allocates and maps
+private frames, applies EL0 read/write and execute permissions, copies segment
+contents, and zero-fills BSS. Writable+executable segments are rejected.
+
+Not yet supported: `ET_DYN`, dynamic linking, relocations, TLS, argument/env
+stack construction, general virtual-memory areas, or arbitrary process roots.
