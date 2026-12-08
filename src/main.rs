@@ -450,6 +450,7 @@ static SYNC_SEMAPHORE_BOUNDS_PASSED: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
 
 extern "C" fn task_a() -> ! {
+    Uart.write_str("[SYNCDBG] Task A entered\n");
     // First prove this task has been preempted at least once, then block.
     while scheduler::task_ticks(0).unwrap_or(0) == 0 {
         TASK_A_ITERATIONS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
@@ -462,6 +463,7 @@ extern "C" fn task_a() -> ! {
 }
 
 extern "C" fn task_b() -> ! {
+    Uart.write_str("[SYNCDBG] Task B entered\n");
     loop {
         TASK_B_ITERATIONS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         if scheduler::task_state(0) == Some(scheduler::TaskState::Blocked)
@@ -481,12 +483,14 @@ extern "C" fn task_b() -> ! {
             let payload = [0x4950_435F_4F4B, 0x0170_0001];
             // Publish the one-shot attempt before send() can wake the receiver
             // and allow it to run on the next timer interrupt.
+            Uart.write_str("[SYNCDBG] Task B sending IPC\n");
             IPC_MESSAGE_SENT.store(true, core::sync::atomic::Ordering::Release);
             if ipc::send(2, IPC_TEST_TAG, &payload).is_err() {
                 IPC_MESSAGE_SEND_FAILED.store(true, core::sync::atomic::Ordering::Release);
             } else {
                 // Hold the mutex until the monitor has attempted acquisition
                 // and is demonstrably BLOCKED on its wait queue.
+                Uart.write_str("[SYNCDBG] Task B acquiring mutex\n");
                 let guard = match SYNC_MUTEX.lock() {
                     Ok(guard) => guard,
                     Err(_) => {
@@ -507,12 +511,14 @@ extern "C" fn task_b() -> ! {
                     scheduler::exit_current();
                 }
                 SYNC_SEMAPHORE_BOUNDS_PASSED.store(true, core::sync::atomic::Ordering::Release);
+                Uart.write_str("[SYNCDBG] Task B owns mutex; waiting for monitor\n");
                 SYNC_SHARED_VALUE.store(0x5341_4645_5F4D_5554, core::sync::atomic::Ordering::Release);
                 while !SYNC_MUTEX_ATTEMPTED.load(core::sync::atomic::Ordering::Acquire)
                     || scheduler::task_state(2) != Some(scheduler::TaskState::Blocked)
                 {
                     core::hint::spin_loop();
                 }
+                Uart.write_str("[SYNCDBG] Task B releasing mutex to monitor\n");
                 drop(guard);
 
                 // The monitor signals after it owns the mutex, then blocks on
@@ -522,6 +528,7 @@ extern "C" fn task_b() -> ! {
                 {
                     core::hint::spin_loop();
                 }
+                Uart.write_str("[SYNCDBG] Task B posting semaphore\n");
                 if SYNC_SEMAPHORE.post().is_err() {
                     IPC_MESSAGE_SEND_FAILED.store(true, core::sync::atomic::Ordering::Release);
                 }
@@ -539,6 +546,7 @@ extern "C" fn dynamically_created_task() -> ! {
 
 extern "C" fn scheduler_monitor() -> ! {
     let uart = Uart;
+    uart.write_str("[SYNCDBG] Monitor entered; waiting for IPC\n");
     // Task B waits until this task is BLOCKED, then sends the test message.
     let received = match ipc::receive_blocking() {
         Ok(message) => message,
@@ -560,10 +568,12 @@ extern "C" fn scheduler_monitor() -> ! {
         halt();
     }
     IPC_TEST_PASSED.store(true, core::sync::atomic::Ordering::Release);
+    uart.write_str("[SYNCDBG] Monitor received and validated IPC\n");
 
     // Task B owns the mutex and waits for this attempt. Acquiring here must
     // block, then resume after Task B releases it.
     SYNC_MUTEX_ATTEMPTED.store(true, core::sync::atomic::Ordering::Release);
+    uart.write_str("[SYNCDBG] Monitor attempting mutex\n");
     let mutex_guard = match SYNC_MUTEX.lock() {
         Ok(guard) => guard,
         Err(_) => {
@@ -571,6 +581,7 @@ extern "C" fn scheduler_monitor() -> ! {
             halt();
         }
     };
+    uart.write_str("[SYNCDBG] Monitor acquired mutex\n");
     let protected_value = SYNC_SHARED_VALUE.load(core::sync::atomic::Ordering::Acquire);
     if protected_value != 0x5341_4645_5F4D_5554 {
         uart.write_str("[FAIL] Synchronization mutex protected data mismatch\n");
@@ -578,6 +589,7 @@ extern "C" fn scheduler_monitor() -> ! {
     }
     drop(mutex_guard);
     SYNC_MUTEX_CONFIRMED.store(true, core::sync::atomic::Ordering::Release);
+    uart.write_str("[SYNCDBG] Monitor released mutex; waiting semaphore\n");
 
     // Task B posts only after this task has entered the semaphore wait queue.
     if SYNC_SEMAPHORE.wait().is_err() {
@@ -585,6 +597,7 @@ extern "C" fn scheduler_monitor() -> ! {
         halt();
     }
     SYNC_SEMAPHORE_PASSED.store(true, core::sync::atomic::Ordering::Release);
+    uart.write_str("[SYNCDBG] Monitor semaphore wait completed\n");
 
     match scheduler::create_task(dynamically_created_task) {
         Some(task_id) => DYNAMIC_TASK_ID.store(task_id, core::sync::atomic::Ordering::Release),
@@ -701,10 +714,16 @@ extern "C" fn scheduler_monitor() -> ! {
 }
 
 #[no_mangle]
+static IRQ_DEBUG_COUNT: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
 pub extern "C" fn irq_handler(
     context: *mut scheduler::InterruptContext,
 ) -> *mut scheduler::InterruptContext {
     if timer::handle_irq() {
+        let irq_no = IRQ_DEBUG_COUNT.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        if irq_no < 8 {
+            Uart.write_str("[SYNCDBG] Timer IRQ observed\n");
+        }
         scheduler::on_timer_tick(context)
     } else {
         context
