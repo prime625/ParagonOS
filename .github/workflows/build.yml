@@ -54,7 +54,7 @@ jobs:
           echo "QEMU observation-window exit status: $qemu_status"
 
           required_markers=(
-            "Version: 0.1.4"
+            "Version: 0.1.5"
             "[ OK ] MMU enabled at EL1"
             "[ OK ] Frame allocation test passed"
             "[ OK ] Frame deallocation test passed"
@@ -86,6 +86,9 @@ jobs:
             "[ OK ] Blocked task successfully awakened"
             "[ OK ] Task resumed after wakeup"
             "[ OK ] EXITED task removed from scheduling"
+            "[ OK ] Runtime task creation allocated a task slot"
+            "[ OK ] Dynamically created task executed"
+            "[ OK ] Dynamically created task exited cleanly"
             "[ OK ] EL0 user stack prepared"
             "[ OK ] EL0 user mode entered"
             "[ OK ] SVC syscall dispatcher responded"
@@ -108,7 +111,7 @@ jobs:
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-0.1.4
+          name: paragonos-0.1.5
           path: build-output/
           if-no-files-found: error
           retention-days: 14
