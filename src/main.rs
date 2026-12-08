@@ -102,7 +102,7 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.2.0\n");
+    uart.write_str("Version: 0.2.1\n");
     uart.write_str("--------------------------------\n");
     uart.write_str("[ OK ] ARM64 entry point reached\n");
     uart.write_str("[ OK ] Stack and BSS initialized\n");
@@ -290,6 +290,79 @@ pub extern "C" fn kernel_main() -> ! {
     }
     uart.write_str("[ OK ] Kernel address-space restored\n");
     uart.write_str("[ OK ] Address-space switching test passed\n");
+
+    // 0.2.1: give each process the same user VA backed by a different frame.
+    let process_a_frame = match memory::allocate_frame() {
+        Some(frame) => frame,
+        None => { uart.write_str("[FAIL] Process A private frame allocation failed\n"); halt(); }
+    };
+    let process_b_frame = match memory::allocate_frame() {
+        Some(frame) => frame,
+        None => { uart.write_str("[FAIL] Process B private frame allocation failed\n"); halt(); }
+    };
+    if process_a_frame == process_b_frame {
+        uart.write_str("[FAIL] Processes received the same physical frame\n");
+        halt();
+    }
+    unsafe {
+        core::ptr::write_bytes(process_a_frame as *mut u8, 0, memory::FRAME_SIZE);
+        core::ptr::write_bytes(process_b_frame as *mut u8, 0, memory::FRAME_SIZE);
+        if !memory::map_process_user_page(process_a_root, memory::PROCESS_USER_VA, process_a_frame)
+            || !memory::map_process_user_page(process_b_root, memory::PROCESS_USER_VA, process_b_frame)
+        {
+            uart.write_str("[FAIL] Private process page mapping failed\n");
+            halt();
+        }
+        if !memory::process_user_mapping_valid(process_a_root, memory::PROCESS_USER_VA, process_a_frame)
+            || !memory::process_user_mapping_valid(process_b_root, memory::PROCESS_USER_VA, process_b_frame)
+        {
+            uart.write_str("[FAIL] Private process page permissions failed\n");
+            halt();
+        }
+        if !memory::process_kernel_mapping_el0_denied(process_a_root)
+            || !memory::process_kernel_mapping_el0_denied(process_b_root)
+        {
+            uart.write_str("[FAIL] Kernel mapping is accessible to EL0\n");
+            halt();
+        }
+    }
+    uart.write_str("[ OK ] Private process user pages mapped\n");
+    uart.write_str("[ OK ] User pages have EL0 read/write and execute-never permissions\n");
+    uart.write_str("[ OK ] Kernel identity mappings remain EL0-inaccessible\n");
+
+    let process_user_word = memory::PROCESS_USER_VA as *mut u64;
+    if !unsafe { memory::switch_address_space(process_a_root) } {
+        uart.write_str("[FAIL] Process A private mapping switch failed\n");
+        halt();
+    }
+    unsafe { core::ptr::write_volatile(process_user_word, 0xA11C_E001_0000_0001); }
+    if !unsafe { memory::switch_address_space(process_b_root) } {
+        uart.write_str("[FAIL] Process B private mapping switch failed\n");
+        halt();
+    }
+    if unsafe { core::ptr::read_volatile(process_user_word) } != 0 {
+        uart.write_str("[FAIL] Process B observed Process A private data\n");
+        halt();
+    }
+    unsafe { core::ptr::write_volatile(process_user_word, 0xB22C_E002_0000_0002); }
+    if !unsafe { memory::switch_address_space(process_a_root) }
+        || unsafe { core::ptr::read_volatile(process_user_word) } != 0xA11C_E001_0000_0001
+    {
+        uart.write_str("[FAIL] Process A private data was not preserved\n");
+        halt();
+    }
+    if !unsafe { memory::switch_address_space(process_b_root) }
+        || unsafe { core::ptr::read_volatile(process_user_word) } != 0xB22C_E002_0000_0002
+    {
+        uart.write_str("[FAIL] Process B private data was not preserved\n");
+        halt();
+    }
+    if !unsafe { memory::switch_address_space(kernel_root) } {
+        uart.write_str("[FAIL] Kernel address-space restore after isolation test failed\n");
+        halt();
+    }
+    uart.write_str("[ OK ] Same virtual address resolves to process-private frames\n");
+    uart.write_str("[ OK ] Process address-space data isolation test passed\n");
 
     // 0.2.0: establish process identity and lifecycle management on top of
     // the two address-space roots created above. EL0 scheduling is a later step.
