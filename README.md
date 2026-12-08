@@ -40,3 +40,21 @@ single-page range check. Do not run untrusted code.
 
 Target remains QEMU `virt`, Cortex-A57, 512 MiB RAM, AArch64 EL1, 4 KiB
 translation granule. Physical hardware support is not claimed.
+
+
+# ParagonOS 0.1.9 — Kernel Object and Handle Foundation
+
+This release adds a bounded kernel object manager on top of the 0.1.8
+scheduler, IPC, and synchronization foundations.
+
+- Fixed object pool (32 objects) and per-task handle tables (16 handles each).
+- Typed object records for events, channels, mutexes, and semaphores.
+- Task-local handles: a handle installed in one task is not valid in another.
+- Handle duplication across tasks with reference-counted object lifetime.
+- Explicit close and automatic handle cleanup when a task slot is reused.
+- Generation-tagged handles reject stale references after object-slot reuse.
+- IRQ masking protects table operations on the current single-core target.
+
+The object manager is a kernel-side foundation only: this release does not yet
+expose object operations through EL0 syscalls, implement event signaling, or
+provide SMP-safe locking. The fixed tables are intentionally bounded.
