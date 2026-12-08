@@ -98,7 +98,7 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.1.4\n");
+    uart.write_str("Version: 0.1.5\n");
     uart.write_str("--------------------------------\n");
     uart.write_str("[ OK ] ARM64 entry point reached\n");
     uart.write_str("[ OK ] Stack and BSS initialized\n");
@@ -408,6 +408,10 @@ static TASK_B_ITERATIONS: core::sync::atomic::AtomicU64 =
     core::sync::atomic::AtomicU64::new(0);
 static TASK_A_RESUMED: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
+static DYNAMIC_TASK_RAN: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+static DYNAMIC_TASK_ID: core::sync::atomic::AtomicUsize =
+    core::sync::atomic::AtomicUsize::new(usize::MAX);
 static TASK_A_WAKE_SUCCEEDED: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
 
@@ -437,8 +441,20 @@ extern "C" fn task_b() -> ! {
     }
 }
 
+extern "C" fn dynamically_created_task() -> ! {
+    DYNAMIC_TASK_RAN.store(true, core::sync::atomic::Ordering::Release);
+    scheduler::exit_current()
+}
+
 extern "C" fn scheduler_monitor() -> ! {
     let uart = Uart;
+    match scheduler::create_task(dynamically_created_task) {
+        Some(task_id) => DYNAMIC_TASK_ID.store(task_id, core::sync::atomic::Ordering::Release),
+        None => {
+            uart.write_str("[FAIL] Runtime task creation failed\n");
+            halt();
+        }
+    }
     loop {
         let ticks = timer::ticks();
         let a = TASK_A_ITERATIONS.load(core::sync::atomic::Ordering::Acquire);
@@ -450,11 +466,15 @@ extern "C" fn scheduler_monitor() -> ! {
         let lifecycle_passed = task0_state == Some(scheduler::TaskState::Exited)
             && TASK_A_WAKE_SUCCEEDED.load(core::sync::atomic::Ordering::Acquire)
             && TASK_A_RESUMED.load(core::sync::atomic::Ordering::Acquire);
+        let dynamic_id = DYNAMIC_TASK_ID.load(core::sync::atomic::Ordering::Acquire);
+        let dynamic_task_exited = dynamic_id != usize::MAX
+            && scheduler::task_state(dynamic_id) == Some(scheduler::TaskState::Exited)
+            && DYNAMIC_TASK_RAN.load(core::sync::atomic::Ordering::Acquire);
 
         if ticks >= 30 && a > 0 && b > 0
             && scheduler::switch_count() >= 6
             && task0_ticks > 0 && task1_ticks > 0 && task2_ticks > 0
-            && lifecycle_passed
+            && lifecycle_passed && dynamic_task_exited
         {
             timer::stop();
             uart.write_str("[ OK ] Timer IRQ preempted running kernel tasks\n");
@@ -464,7 +484,14 @@ extern "C" fn scheduler_monitor() -> ! {
             uart.write_str("[ OK ] Blocked task successfully awakened\n");
             uart.write_str("[ OK ] Task resumed after wakeup\n");
             uart.write_str("[ OK ] EXITED task removed from scheduling\n");
-            uart.write_str("Task 0 scheduled quanta: ");
+            uart.write_str("[ OK ] Runtime task creation allocated a task slot\n");
+            uart.write_str("[ OK ] Dynamically created task executed\n");
+            uart.write_str("[ OK ] Dynamically created task exited cleanly\n");
+            uart.write_str("Allocated task slots: ");
+            uart.write_dec(scheduler::task_count());
+            uart.write_str(" / ");
+            uart.write_dec(scheduler::MAX_TASKS);
+            uart.write_str("\nTask 0 scheduled quanta: ");
             uart.write_dec(task0_ticks as usize);
             uart.write_str("\nTask 1 scheduled quanta: ");
             uart.write_dec(task1_ticks as usize);
