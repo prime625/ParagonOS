@@ -428,56 +428,65 @@ static TASK_A_WAKE_SUCCEEDED: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
 
 extern "C" fn task_a() -> ! {
-    // Temporary 0.1.6 IRQ-path diagnostic. Confirms task entry and captures
-    // timer/GIC state if the first scheduler tick never arrives.
     let uart = Uart;
     let daif: u64;
-    let frequency: u64;
-    let started: u64;
+    let cntfrq: u64;
+    let cntvct_before: u64;
     unsafe {
         core::arch::asm!("mrs {0}, DAIF", out(reg) daif, options(nomem, nostack, preserves_flags));
-        core::arch::asm!("mrs {0}, CNTFRQ_EL0", out(reg) frequency, options(nomem, nostack, preserves_flags));
-        core::arch::asm!("mrs {0}, CNTVCT_EL0", out(reg) started, options(nomem, nostack, preserves_flags));
+        core::arch::asm!("mrs {0}, CNTFRQ_EL0", out(reg) cntfrq, options(nomem, nostack, preserves_flags));
+        core::arch::asm!("mrs {0}, CNTVCT_EL0", out(reg) cntvct_before, options(nomem, nostack, preserves_flags));
     }
     uart.write_str("[DBG] First task context entered; DAIF=");
     uart.write_hex(daif);
     uart.write_str("\n");
 
-    // First prove this task has been preempted at least once, then block.
-    while scheduler::task_ticks(0).unwrap_or(0) == 0 {
+    // Use a bounded software loop, not the hardware timer, to reach diagnostics.
+    // This lets us inspect the timer/GIC even when the timer interrupt never arrives.
+    let mut diagnostic_counter = 0usize;
+    while diagnostic_counter < 10_000_000 {
+        diagnostic_counter = diagnostic_counter.wrapping_add(1);
         TASK_A_ITERATIONS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        let now: u64;
-        unsafe {
-            core::arch::asm!("mrs {0}, CNTVCT_EL0", out(reg) now, options(nomem, nostack, preserves_flags));
-        }
-        if frequency != 0 && now.wrapping_sub(started) > frequency {
-            let control: u64;
-            let remaining: u64;
-            unsafe {
-                core::arch::asm!("mrs {0}, CNTP_CTL_EL0", out(reg) control, options(nomem, nostack, preserves_flags));
-                core::arch::asm!("mrs {0}, CNTP_TVAL_EL0", out(reg) remaining, options(nomem, nostack, preserves_flags));
-            }
-            let pending = unsafe { read_volatile(0x0800_0200usize as *const u32) };
-            let enabled = unsafe { read_volatile(0x0800_0100usize as *const u32) };
-            let dist_ctl = unsafe { read_volatile(0x0800_0000usize as *const u32) };
-            let cpu_ctl = unsafe { read_volatile(0x0801_0000usize as *const u32) };
-            uart.write_str("[DBG] No scheduler tick after 1s; CNTP_CTL=");
-            uart.write_hex(control);
-            uart.write_str(" CNTP_TVAL=");
-            uart.write_hex(remaining);
-            uart.write_str("\n[DBG] GIC pending=");
-            uart.write_hex(pending as u64);
-            uart.write_str(" enabled=");
-            uart.write_hex(enabled as u64);
-            uart.write_str(" GICD_CTLR=");
-            uart.write_hex(dist_ctl as u64);
-            uart.write_str(" GICC_CTLR=");
-            uart.write_hex(cpu_ctl as u64);
-            uart.write_str("\n[DBG] Stopping in diagnostic loop\n");
-            loop { core::hint::spin_loop(); }
-        }
         core::hint::spin_loop();
+        if scheduler::task_ticks(0).unwrap_or(0) != 0 {
+            break;
+        }
     }
+
+    let ticks = scheduler::task_ticks(0).unwrap_or(0);
+    if ticks == 0 {
+        let cntvct_after: u64;
+        let cntp_ctl: u64;
+        let cntp_tval: u64;
+        unsafe {
+            core::arch::asm!("mrs {0}, CNTVCT_EL0", out(reg) cntvct_after, options(nomem, nostack, preserves_flags));
+            core::arch::asm!("mrs {0}, CNTP_CTL_EL0", out(reg) cntp_ctl, options(nomem, nostack, preserves_flags));
+            core::arch::asm!("mrs {0}, CNTP_TVAL_EL0", out(reg) cntp_tval, options(nomem, nostack, preserves_flags));
+        }
+        let gicd_ctlr = unsafe { read_volatile(0x0800_0000 as *const u32) };
+        let gicd_isenabler0 = unsafe { read_volatile(0x0800_0100 as *const u32) };
+        let gicd_ispendr0 = unsafe { read_volatile(0x0800_0200 as *const u32) };
+        let gicc_ctlr = unsafe { read_volatile(0x0801_0000 as *const u32) };
+        let gicc_pmr = unsafe { read_volatile(0x0801_0004 as *const u32) };
+        let gicc_hppir = unsafe { read_volatile(0x0801_0018 as *const u32) };
+
+        uart.write_str("[DBG] No scheduler tick after software loop; iterations=");
+        uart.write_dec(diagnostic_counter);
+        uart.write_str("\n[DBG] CNTFRQ_EL0="); uart.write_hex(cntfrq);
+        uart.write_str(" CNTVCT before="); uart.write_hex(cntvct_before);
+        uart.write_str(" after="); uart.write_hex(cntvct_after);
+        uart.write_str("\n[DBG] CNTP_CTL_EL0="); uart.write_hex(cntp_ctl);
+        uart.write_str(" CNTP_TVAL_EL0="); uart.write_hex(cntp_tval);
+        uart.write_str("\n[DBG] GICD_CTLR="); uart.write_hex(gicd_ctlr as u64);
+        uart.write_str(" ISENABLER0="); uart.write_hex(gicd_isenabler0 as u64);
+        uart.write_str(" ISPENDR0="); uart.write_hex(gicd_ispendr0 as u64);
+        uart.write_str("\n[DBG] GICC_CTLR="); uart.write_hex(gicc_ctlr as u64);
+        uart.write_str(" PMR="); uart.write_hex(gicc_pmr as u64);
+        uart.write_str(" HPPIR="); uart.write_hex(gicc_hppir as u64);
+        uart.write_str("\n");
+        loop { core::hint::spin_loop(); }
+    }
+
     // Task 1 will wake task 0 after observing its BLOCKED state.
     scheduler::block_current();
     TASK_A_RESUMED.store(true, core::sync::atomic::Ordering::Release);
