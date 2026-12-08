@@ -441,17 +441,15 @@ extern "C" fn task_a() -> ! {
     uart.write_hex(daif);
     uart.write_str("\n");
 
-    // Use a bounded software loop, not the hardware timer, to reach diagnostics.
-    // This lets us inspect the timer/GIC even when the timer interrupt never arrives.
+    // Announce this diagnostic stage before doing any work, so the log proves
+    // whether this exact patch is running even if QEMU is unusually slow.
+    uart.write_str("[DBG] Software-loop diagnostic active\n");
     let mut diagnostic_counter = 0usize;
-    while diagnostic_counter < 10_000_000 {
+    while diagnostic_counter < 100_000 {
         diagnostic_counter = diagnostic_counter.wrapping_add(1);
-        TASK_A_ITERATIONS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         core::hint::spin_loop();
-        if scheduler::task_ticks(0).unwrap_or(0) != 0 {
-            break;
-        }
     }
+    TASK_A_ITERATIONS.fetch_add(diagnostic_counter as u64, core::sync::atomic::Ordering::Relaxed);
 
     let ticks = scheduler::task_ticks(0).unwrap_or(0);
     if ticks == 0 {
