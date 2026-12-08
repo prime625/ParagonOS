@@ -599,6 +599,26 @@ extern "C" fn scheduler_monitor() -> ! {
     SYNC_SEMAPHORE_PASSED.store(true, core::sync::atomic::Ordering::Release);
     uart.write_str("[SYNCDBG] Monitor semaphore wait completed\n");
 
+    // Task 0 is the original Task A. Capture its final accounting value
+    // BEFORE create_task() can reclaim its Exited slot and reset its counter.
+    // No other task creates tasks, so the slot remains stable while we wait.
+    while scheduler::task_state(0) != Some(scheduler::TaskState::Exited)
+        || !TASK_A_WAKE_SUCCEEDED.load(core::sync::atomic::Ordering::Acquire)
+        || !TASK_A_RESUMED.load(core::sync::atomic::Ordering::Acquire)
+    {
+        core::hint::spin_loop();
+    }
+    let task_a_final_ticks = scheduler::task_ticks(0).unwrap_or(0);
+    TASK0_QUANTA_AT_EXIT.store(task_a_final_ticks, core::sync::atomic::Ordering::Release);
+    TASK_LIFECYCLE_PASSED.store(task_a_final_ticks > 0, core::sync::atomic::Ordering::Release);
+    uart.write_str("[SYNCDBG] Task A final quanta captured before slot reuse: ");
+    uart.write_dec(task_a_final_ticks as usize);
+    uart.write_str("\n");
+    if task_a_final_ticks == 0 {
+        uart.write_str("[FAIL] Task A exited without recorded scheduler quanta\n");
+        halt();
+    }
+
     uart.write_str("[SYNCDBG] Semaphore test complete; creating dynamic task\n");
     match scheduler::create_task(dynamically_created_task) {
         Some(task_id) => {
