@@ -102,7 +102,7 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.2.2\n");
+    uart.write_str("Version: 0.2.3\n");
     uart.write_str("--------------------------------\n");
     uart.write_str("[ OK ] ARM64 entry point reached\n");
     uart.write_str("[ OK ] Stack and BSS initialized\n");
@@ -375,6 +375,12 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("[ OK ] Process lifecycle transitions passed\n");
     uart.write_str("[ OK ] Process exit status and wait passed\n");
     uart.write_str("[ OK ] Process reaping and stale-ID rejection passed\n");
+    if !syscall::process_syscall_self_test(process_a_root, process_b_root) {
+        uart.write_str("[FAIL] Process-aware syscall self-test failed\n");
+        halt();
+    }
+    uart.write_str("[ OK ] Process-aware GETPID and GETPPID syscalls passed\n");
+    uart.write_str("[ OK ] Process-aware state and wait-status syscalls passed\n");
 
     // Initialize and exercise the fixed-region kernel heap.
     if !heap::init() {
