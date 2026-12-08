@@ -11,6 +11,12 @@ use crate::scheduler::InterruptContext;
 
 const SYS_PING: u64 = 0;
 const SYS_EXIT: u64 = 1;
+const SYS_GETPID: u64 = 2;
+const SYS_GETPPID: u64 = 3;
+const SYS_GETSTATE: u64 = 4;
+const SYS_WAIT_STATUS: u64 = 5;
+const ERR_NO_PROCESS: i64 = -3; // ESRCH
+const ERR_INVALID: i64 = -22; // EINVAL
 const PING_RESULT: u64 = 0x5041_5241;
 
 #[repr(align(16))]
@@ -40,6 +46,54 @@ pub fn run_user_test() -> bool {
     USER_TEST_OK.load(Ordering::Acquire)
 }
 
+/// Process-aware syscall implementation shared by the SVC path and boot tests.
+/// Arguments/results follow the AArch64 ABI: x0 carries the first argument/result.
+fn dispatch_process_call(pid: crate::process::ProcessId, number: u64, arg0: u64) -> u64 {
+    use crate::process::{self, ProcessState};
+    match number {
+        SYS_GETPID => pid.0 as u64,
+        SYS_GETPPID => process::parent(pid).map(|parent| parent.0 as u64).unwrap_or(0),
+        SYS_GETSTATE => match process::state(pid) {
+            Some(state) => state as u64,
+            None => (ERR_NO_PROCESS as u64),
+        },
+        SYS_WAIT_STATUS => {
+            let target = crate::process::ProcessId(arg0 as u32);
+            if process::parent(target) != Some(pid) { return ERR_NO_PROCESS as u64; }
+            match process::wait_status(target) {
+                Ok(code) => code as i64 as u64,
+                Err(process::ProcessError::NotExited) => ERR_INVALID as u64,
+                Err(_) => ERR_NO_PROCESS as u64,
+            }
+        },
+        _ => { let _ = ProcessState::Unused; (-(38i64)) as u64 }
+    }
+}
+
+/// Validate process-aware syscall semantics without entering EL0. The actual
+/// SVC dispatcher uses the scheduler's current process identity at runtime.
+pub fn process_syscall_self_test(root_a: usize, root_b: usize) -> bool {
+    use crate::process::{self, ProcessState};
+    let parent = match process::create(root_a, None) { Ok(id) => id, Err(_) => return false };
+    let child = match process::create(root_b, Some(parent)) {
+        Ok(id) => id,
+        Err(_) => { let _ = process::reap(parent); return false; }
+    };
+    let ready = process::mark_ready(parent).is_ok()
+        && process::mark_running(parent).is_ok()
+        && process::mark_ready(child).is_ok()
+        && process::mark_running(child).is_ok();
+    let identity = dispatch_process_call(child, SYS_GETPID, 0) == child.0 as u64
+        && dispatch_process_call(child, SYS_GETPPID, 0) == parent.0 as u64
+        && dispatch_process_call(child, SYS_GETSTATE, 0) == ProcessState::Running as u64;
+    let exited = process::exit(child, 73).is_ok();
+    let wait = dispatch_process_call(parent, SYS_WAIT_STATUS, child.0 as u64) == 73u64;
+    let cleanup = process::reap(child).is_ok();
+    let _ = process::exit(parent, 0);
+    let parent_cleanup = process::reap(parent).is_ok();
+    ready && identity && exited && wait && cleanup && parent_cleanup
+}
+
 #[no_mangle]
 pub extern "C" fn sync_handler(context: *mut InterruptContext) -> *mut InterruptContext {
     if context.is_null() {
@@ -60,6 +114,12 @@ pub extern "C" fn sync_handler(context: *mut InterruptContext) -> *mut Interrupt
         let frame = &mut *context;
         match frame.x[8] {
             SYS_PING => frame.x[0] = PING_RESULT,
+            SYS_GETPID | SYS_GETPPID | SYS_GETSTATE | SYS_WAIT_STATUS => {
+                frame.x[0] = match crate::scheduler::current_process_id() {
+                    Some(pid) => dispatch_process_call(pid, frame.x[8], frame.x[0]),
+                    None => ERR_NO_PROCESS as u64,
+                };
+            }
             SYS_EXIT => {
                 USER_TEST_OK.store(frame.x[0] == 1, Ordering::Release);
                 frame.elr = user_return_trampoline as usize as u64;
