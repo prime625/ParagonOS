@@ -716,6 +716,7 @@ extern "C" fn scheduler_monitor() -> ! {
 #[no_mangle]
 static IRQ_DEBUG_COUNT: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
+#[no_mangle]
 pub extern "C" fn irq_handler(
     context: *mut scheduler::InterruptContext,
 ) -> *mut scheduler::InterruptContext {
