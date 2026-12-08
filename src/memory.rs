@@ -351,11 +351,12 @@ pub unsafe fn map_process_user_page(root: usize, virtual_address: usize, frame: 
     true
 }
 
-/// Map an ELF PT_LOAD page with EL0 permissions derived from PF_W/PF_X.
-/// Executable pages clear UXN; writable pages are EL0 read/write, while
-/// non-writable pages are EL0 read-only. PXN remains set for EL1.
+/// Install an ELF PT_LOAD page with temporary EL1/EL0 read-write access.
+/// The loader must populate the frame before applying final ELF permissions:
+/// an EL0 read-only descriptor is also read-only to EL1, so writing into a
+/// PF_W-clear executable segment would otherwise raise a permission fault.
 pub unsafe fn map_process_elf_page(
-    root: usize, virtual_address: usize, frame: usize, writable: bool, executable: bool,
+    root: usize, virtual_address: usize, frame: usize, _writable: bool, _executable: bool,
 ) -> bool {
     if virtual_address < PROCESS_USER_VA
         || virtual_address >= PROCESS_USER_VA + PROCESS_USER_WINDOW_SIZE
@@ -364,11 +365,33 @@ pub unsafe fn map_process_elf_page(
     let tables = match process_tables_for_root(root) { Some(t) => t, None => return false };
     let l3 = addr_of_mut!((*tables).user_l3.0) as *mut u64;
     let index = (virtual_address - PROCESS_USER_VA) / FRAME_SIZE;
-    let ap = if writable { 0b01u64 } else { 0b11u64 };
-    let mut descriptor = (frame as u64 & 0x0000_FFFF_FFFF_F000)
-        | 0b11 | (ap << 6) | (0b11 << 8) | (1 << 10) | (1 << 11) | (1 << 53);
-    if !executable { descriptor |= 1 << 54; }
+    // AP=01: EL1 and EL0 can write while the loader initializes the page.
+    let descriptor = (frame as u64 & 0x0000_FFFF_FFFF_F000)
+        | 0b11 | (0b01u64 << 6) | (0b11 << 8) | (1 << 10) | (1 << 11) | (1 << 53) | (1 << 54);
     write_volatile(l3.add(index), descriptor);
+    core::arch::asm!("dsb ishst", "tlbi vmalle1", "dsb ish", "isb", options(nostack, preserves_flags));
+    true
+}
+
+/// Apply final ELF segment permissions after the loader has copied file data
+/// and zeroed BSS. AP=01 grants EL0 read/write; AP=11 makes the page read-only.
+pub unsafe fn finalize_process_elf_page(
+    root: usize, virtual_address: usize, writable: bool, executable: bool,
+) -> bool {
+    if virtual_address < PROCESS_USER_VA
+        || virtual_address >= PROCESS_USER_VA + PROCESS_USER_WINDOW_SIZE
+        || virtual_address % FRAME_SIZE != 0 { return false; }
+    let tables = match process_tables_for_root(root) { Some(t) => t, None => return false };
+    let l3 = addr_of_mut!((*tables).user_l3.0) as *mut u64;
+    let index = (virtual_address - PROCESS_USER_VA) / FRAME_SIZE;
+    let slot = l3.add(index);
+    let mut descriptor = core::ptr::read_volatile(slot);
+    if descriptor & 0b11 != 0b11 { return false; }
+    descriptor &= !(0b11u64 << 6);
+    descriptor |= (if writable { 0b01u64 } else { 0b11u64 }) << 6;
+    descriptor |= 1 << 53; // PXN: kernel never executes user pages.
+    if executable { descriptor &= !(1u64 << 54); } else { descriptor |= 1u64 << 54; }
+    write_volatile(slot, descriptor);
     core::arch::asm!("dsb ishst", "tlbi vmalle1", "dsb ish", "isb", options(nostack, preserves_flags));
     true
 }
