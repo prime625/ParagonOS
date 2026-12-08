@@ -17,7 +17,9 @@ const GICC_IAR: usize = GICC_BASE + 0x0C;
 const GICC_EOIR: usize = GICC_BASE + 0x10;
 
 const PHYSICAL_TIMER_IRQ: u32 = 30;
-const TICKS_PER_SECOND: u64 = 100;
+// TEMPORARY DIAGNOSTIC: shorten the first timer deadline so it expires
+// within the existing bounded software-loop probe. Restore 100 after testing.
+const TICKS_PER_SECOND: u64 = 1_000;
 
 static TIMER_FREQUENCY: AtomicU64 = AtomicU64::new(0);
 static TIMER_INTERVAL: AtomicU64 = AtomicU64::new(0);
