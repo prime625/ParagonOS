@@ -54,7 +54,7 @@ jobs:
           echo "QEMU observation-window exit status: $qemu_status"
 
           required_markers=(
-            "Version: 0.1.5"
+            "Version: 0.1.6"
             "[ OK ] MMU enabled at EL1"
             "[ OK ] Frame allocation test passed"
             "[ OK ] Frame deallocation test passed"
@@ -89,6 +89,8 @@ jobs:
             "[ OK ] Runtime task creation allocated a task slot"
             "[ OK ] Dynamically created task executed"
             "[ OK ] Dynamically created task exited cleanly"
+            "[ OK ] Exited task slot safely reclaimed and reused"
+            "[ OK ] Reused task stack reinitialized"
             "[ OK ] EL0 user stack prepared"
             "[ OK ] EL0 user mode entered"
             "[ OK ] SVC syscall dispatcher responded"
