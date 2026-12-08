@@ -9,6 +9,7 @@ mod heap;
 mod timer;
 mod scheduler;
 mod syscall;
+mod elf;
 mod ipc;
 mod sync;
 mod object;
@@ -102,7 +103,7 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.2.3\n");
+    uart.write_str("Version: 0.2.4\n");
     uart.write_str("--------------------------------\n");
     uart.write_str("[ OK ] ARM64 entry point reached\n");
     uart.write_str("[ OK ] Stack and BSS initialized\n");
@@ -381,6 +382,18 @@ pub extern "C" fn kernel_main() -> ! {
     }
     uart.write_str("[ OK ] Process-aware GETPID and GETPPID syscalls passed\n");
     uart.write_str("[ OK ] Process-aware state and wait-status syscalls passed\n");
+    if !elf::validation_self_test() {
+        uart.write_str("[FAIL] ELF64 format validation self-test failed\n");
+        halt();
+    }
+    uart.write_str("[ OK ] ELF64 AArch64 executable format validation passed\n");
+    if !elf::loader_self_test(process_a_root) {
+        uart.write_str("[FAIL] ELF64 PT_LOAD loader self-test failed\n");
+        halt();
+    }
+    uart.write_str("[ OK ] ELF64 PT_LOAD segment mapped into private process memory\n");
+    uart.write_str("[ OK ] ELF entry point and executable page permissions validated\n");
+    uart.write_str("[ OK ] ELF segment file data and BSS zero-fill passed\n");
 
     // Initialize and exercise the fixed-region kernel heap.
     if !heap::init() {
