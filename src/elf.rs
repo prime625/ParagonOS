@@ -145,9 +145,19 @@ pub fn load(root: usize, image: &[u8]) -> Result<LoadedImage, ElfError> {
             zero_bytes_scalar(dst, seg.memsz);
             copy_bytes_scalar(dst, image.as_ptr().add(seg.offset), seg.filesz);
         }
+        let first = seg.vaddr & !(memory::FRAME_SIZE - 1);
+        let end = (seg.vaddr + seg.memsz + memory::FRAME_SIZE - 1) & !(memory::FRAME_SIZE - 1);
+        for va in (first..end).step_by(memory::FRAME_SIZE) {
+            if !unsafe { memory::finalize_process_elf_page(root, va, (seg.flags & PF_W) != 0, (seg.flags & PF_X) != 0) } {
+                unsafe { let _ = memory::switch_address_space(previous_root); }
+                return Err(ElfError::MappingFailed);
+            }
+        }
     }
     unsafe {
-        core::arch::asm!("dsb ish", "isb", options(nostack, preserves_flags));
+        // Ensure newly written instructions are visible to instruction fetch
+        // before the image is eventually entered at EL0.
+        core::arch::asm!("dsb ish", "ic ialluis", "dsb ish", "isb", options(nostack, preserves_flags));
         let _ = memory::switch_address_space(previous_root);
     }
     Ok(LoadedImage { entry, segments: count, pages: total_pages })
