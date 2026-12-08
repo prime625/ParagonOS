@@ -59,6 +59,7 @@ static mut CURRENT_TASK: usize = 0;
 static mut INITIALIZED: bool = false;
 static mut ACTIVE: bool = false;
 static SWITCH_COUNT: AtomicU64 = AtomicU64::new(0);
+static REUSED_TASK_SLOTS: AtomicU64 = AtomicU64::new(0);
 static TASK_TICKS: [AtomicU64; MAX_TASKS] =
     [const { AtomicU64::new(0) }; MAX_TASKS];
 
@@ -128,6 +129,7 @@ pub fn init(entries: [TaskEntry; INITIAL_TASK_COUNT]) -> bool {
         CURRENT_TASK = 0;
         ACTIVE = false;
         SWITCH_COUNT.store(0, Ordering::Release);
+        REUSED_TASK_SLOTS.store(0, Ordering::Release);
         for ticks in TASK_TICKS.iter() { ticks.store(0, Ordering::Release); }
         INITIALIZED = true;
         true
@@ -249,8 +251,12 @@ pub fn task_ticks(index: usize) -> Option<u64> {
     if index >= MAX_TASKS { None } else { Some(TASK_TICKS[index].load(Ordering::Acquire)) }
 }
 
-/// Create a task at runtime using an unused, statically reserved task slot/stack.
-/// Slots are bounded by MAX_TASKS; exited slots are not yet reclaimed/reused.
+/// Create a task at runtime using a bounded, statically reserved task stack.
+///
+/// Exited slots are reusable because this function can only run in task context:
+/// an exited task has already yielded to another task before its slot is reused.
+/// Do not call this function from an IRQ handler. Stack storage is reserved at
+/// boot; this version reinitializes/reuses it rather than allocating heap memory.
 pub fn create_task(entry: TaskEntry) -> Option<usize> {
     let daif = disable_irq();
     let created = unsafe {
@@ -258,22 +264,43 @@ pub fn create_task(entry: TaskEntry) -> Option<usize> {
             None
         } else {
             let tasks = addr_of_mut!(TASKS) as *mut TaskControlBlock;
-            let mut free_slot = None;
+            // Prefer an exited slot, then an unused slot. This keeps the pool
+            // bounded and allows a workload to create/exit tasks indefinitely.
+            let mut reusable_slot = None;
             for index in 0..MAX_TASKS {
-                if (*tasks.add(index)).state == TaskState::Unused {
-                    free_slot = Some(index);
+                if (*tasks.add(index)).state == TaskState::Exited {
+                    reusable_slot = Some((index, true));
                     break;
                 }
             }
-            if let Some(index) = free_slot {
+            if reusable_slot.is_none() {
+                for index in 0..MAX_TASKS {
+                    if (*tasks.add(index)).state == TaskState::Unused {
+                        reusable_slot = Some((index, false));
+                        break;
+                    }
+                }
+            }
+            if let Some((index, was_exited)) = reusable_slot {
                 (*tasks.add(index)).context = build_context(index, entry);
                 (*tasks.add(index)).state = TaskState::Ready;
+                TASK_TICKS[index].store(0, Ordering::Release);
+                if was_exited {
+                    REUSED_TASK_SLOTS.fetch_add(1, Ordering::AcqRel);
+                }
+                Some(index)
+            } else {
+                None
             }
-            free_slot
         }
     };
     restore_daif(daif);
     created
+}
+
+/// Number of task slots reclaimed and reused since scheduler initialization.
+pub fn reused_task_slots() -> u64 {
+    REUSED_TASK_SLOTS.load(Ordering::Acquire)
 }
 
 /// Number of task slots that have been allocated, including exited tasks.
