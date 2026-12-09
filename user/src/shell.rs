@@ -51,8 +51,21 @@ fn read_byte() -> u8 {
     }
 }
 
+// Keep this early EL0 shell comparison strictly scalar. The kernel has not
+// enabled FP/ASIMD access or implemented SIMD register context switching yet.
+// Volatile byte loads prevent LLVM from lowering slice comparison to NEON.
 fn same(a: &[u8], b: &[u8]) -> bool {
-    a == b
+    if a.len() != b.len() {
+        return false;
+    }
+    for index in 0..a.len() {
+        let left = unsafe { core::ptr::read_volatile(a.as_ptr().add(index)) };
+        let right = unsafe { core::ptr::read_volatile(b.as_ptr().add(index)) };
+        if left != right {
+            return false;
+        }
+    }
+    true
 }
 
 fn run_command(line: &[u8]) -> bool {
