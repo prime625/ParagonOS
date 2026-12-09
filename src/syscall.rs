@@ -1,9 +1,10 @@
-//! Minimal AArch64 EL0 system-call boundary for ParagonOS 0.0.8.
+//! Minimal AArch64 EL0 system-call boundary for ParagonOS 0.2.8.
 //!
 //! ABI: x8 = syscall number, x0 = argument/result, SVC #0.
 //! This proves EL0 entry, SVC dispatch, and controlled return to EL1.
-//! The coarse identity map is still shared with EL0; memory isolation is not
-//! implemented and this must not be treated as a security boundary.
+//! Process roots expose private EL0 mappings and keep kernel identity mappings
+//! supervisor-only. General user-pointer copy/validation and a security-complete
+//! syscall boundary are not implemented yet.
 
 use core::ptr::addr_of_mut;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -15,12 +16,17 @@ const SYS_GETPID: u64 = 2;
 const SYS_GETPPID: u64 = 3;
 const SYS_GETSTATE: u64 = 4;
 const SYS_WAIT_STATUS: u64 = 5;
+const SYS_SPAWN: u64 = 6;
+const SYS_WAIT: u64 = 7;
 const ERR_NO_PROCESS: i64 = -3; // ESRCH
 const ERR_INVALID: i64 = -22; // EINVAL
 const PING_RESULT: u64 = 0x5041_5241;
 const USER_STACK_VA: usize = crate::memory::PROCESS_USER_VA + crate::memory::PROCESS_USER_WINDOW_SIZE - crate::memory::FRAME_SIZE;
 static USER_EXIT_STATUS: core::sync::atomic::AtomicI64 = core::sync::atomic::AtomicI64::new(i64::MIN);
 static USER_ELF_RAN: AtomicBool = AtomicBool::new(false);
+static SPAWNED_CHILD_PID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static SPAWNED_CHILD_REAPED: AtomicBool = AtomicBool::new(false);
+static SPAWNED_CHILD_STATUS: core::sync::atomic::AtomicI64 = core::sync::atomic::AtomicI64::new(i64::MIN);
 static USER_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/user_program.elf"));
 
 #[repr(align(16))]
@@ -109,15 +115,81 @@ pub fn stage_scheduled_user_process_with_parent(
     }
     let pid = crate::process::create(root, parent)
         .map_err(|_| crate::elf::ElfError::MappingFailed)?;
-    crate::process::mark_ready(pid)
-        .map_err(|_| crate::elf::ElfError::MappingFailed)?;
+    if crate::process::mark_ready(pid).is_err() {
+        let _ = crate::process::abort_create(pid);
+        let _ = crate::process::reap(pid);
+        return Err(crate::elf::ElfError::MappingFailed);
+    }
     let stack_top = USER_STACK_VA + crate::memory::FRAME_SIZE;
-    if crate::scheduler::create_user_task(loaded.entry, stack_top, pid, root).is_none() {
-        let _ = crate::process::exit(pid, -1);
+    // Parent-linked processes receive a non-zero startup argument. The tiny
+    // integration ELF uses it to distinguish the spawned child from its parent.
+    let initial_arg = if parent.is_some() { 1 } else { 0 };
+    if crate::scheduler::create_user_task_with_arg(
+        loaded.entry, stack_top, pid, root, initial_arg
+    ).is_none() {
+        let _ = crate::process::abort_create(pid);
         let _ = crate::process::reap(pid);
         return Err(crate::elf::ElfError::MappingFailed);
     }
     Ok(pid)
+}
+
+/// Spawn the kernel-embedded, independently compiled ELF as a child of `parent`.
+/// The current milestone uses a built-in image selector; copying arbitrary
+/// user-provided ELF buffers is intentionally deferred until user-memory copy
+/// validation is available.
+fn spawn_embedded_user(parent: crate::process::ProcessId) -> Result<crate::process::ProcessId, i64> {
+    let root = unsafe { crate::memory::create_process_address_space() }
+        .ok_or(-12i64)?; // ENOMEM / bounded address-space pool exhausted
+    match stage_scheduled_user_process_with_parent(root, Some(parent)) {
+        Ok(pid) => {
+            SPAWNED_CHILD_PID.store(pid.0, Ordering::Release);
+            Ok(pid)
+        },
+        Err(_) => {
+            let _ = unsafe { crate::memory::release_process_address_space(root) };
+            Err(-8i64) // ENOEXEC / staging failed
+        }
+    }
+}
+
+/// Non-blocking wait-and-reap. Returns -EAGAIN while the child is still alive;
+/// once exited, releases every user frame, reaps the PID and returns its status.
+fn wait_reap_child(parent: crate::process::ProcessId, child_raw: u64) -> u64 {
+    let child = crate::process::ProcessId(child_raw as u32);
+    if child_raw > u32::MAX as u64 || crate::process::parent(child) != Some(parent) {
+        return ERR_NO_PROCESS as u64;
+    }
+    let status = match crate::process::wait_status(child) {
+        Ok(code) => code,
+        Err(crate::process::ProcessError::NotExited) => return (-11i64) as u64, // EAGAIN
+        Err(_) => return ERR_NO_PROCESS as u64,
+    };
+    let root = match crate::process::address_space_root(child) {
+        Some(root) => root,
+        None => return ERR_NO_PROCESS as u64,
+    };
+    if !unsafe { crate::memory::release_process_address_space(root) } {
+        return ERR_INVALID as u64;
+    }
+    if crate::process::reap(child).is_err() {
+        return ERR_INVALID as u64;
+    }
+    if SPAWNED_CHILD_PID.load(Ordering::Acquire) == child.0 {
+        SPAWNED_CHILD_STATUS.store(status as i64, Ordering::Release);
+        SPAWNED_CHILD_REAPED.store(true, Ordering::Release);
+    }
+    status as i64 as u64
+}
+
+/// True once the integration child has been successfully waited for and reaped.
+pub fn spawned_child_reaped() -> bool {
+    SPAWNED_CHILD_REAPED.load(Ordering::Acquire)
+}
+
+/// Exit status returned by SYS_WAIT for the integration child.
+pub fn spawned_child_status() -> i64 {
+    SPAWNED_CHILD_STATUS.load(Ordering::Acquire)
 }
 
 /// Process-aware syscall implementation shared by the SVC path and boot tests.
@@ -138,6 +210,14 @@ fn dispatch_process_call(pid: crate::process::ProcessId, number: u64, arg0: u64)
                 Ok(code) => code as i64 as u64,
                 Err(process::ProcessError::NotExited) => ERR_INVALID as u64,
                 Err(_) => ERR_NO_PROCESS as u64,
+            }
+        },
+        SYS_WAIT => wait_reap_child(pid, arg0),
+        SYS_SPAWN => {
+            if arg0 != 0 { return ERR_INVALID as u64; }
+            match spawn_embedded_user(pid) {
+                Ok(child) => child.0 as u64,
+                Err(error) => error as u64,
             }
         },
         _ => { let _ = ProcessState::Unused; (-(38i64)) as u64 }
@@ -188,7 +268,7 @@ pub extern "C" fn sync_handler(context: *mut InterruptContext) -> *mut Interrupt
         let frame = &mut *context;
         match frame.x[8] {
             SYS_PING => frame.x[0] = PING_RESULT,
-            SYS_GETPID | SYS_GETPPID | SYS_GETSTATE | SYS_WAIT_STATUS => {
+            SYS_GETPID | SYS_GETPPID | SYS_GETSTATE | SYS_WAIT_STATUS | SYS_WAIT | SYS_SPAWN => {
                 frame.x[0] = match crate::scheduler::current_process_id() {
                     Some(pid) => dispatch_process_call(pid, frame.x[8], frame.x[0]),
                     None => ERR_NO_PROCESS as u64,
