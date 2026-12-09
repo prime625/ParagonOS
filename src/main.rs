@@ -103,7 +103,7 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.2.7\n");
+    uart.write_str("Version: 0.2.8\n");
     uart.write_str("--------------------------------\n");
     uart.write_str("[ OK ] ARM64 entry point reached\n");
     uart.write_str("[ OK ] Stack and BSS initialized\n");
@@ -364,6 +364,15 @@ pub extern "C" fn kernel_main() -> ! {
     }
     uart.write_str("[ OK ] Same virtual address resolves to process-private frames\n");
     uart.write_str("[ OK ] Process address-space data isolation test passed\n");
+
+    // 0.2.8: verify that dynamic process roots return all owned user frames
+    // and that a released fixed-pool slot can be allocated again.
+    if !unsafe { memory::dynamic_address_space_reclaim_self_test() } {
+        uart.write_str("[FAIL] Dynamic address-space reclamation self-test failed\n");
+        halt();
+    }
+    uart.write_str("[ OK ] Dynamic process address-space frame reclamation passed\n");
+    uart.write_str("[ OK ] Released address-space pool slot reused successfully\n");
 
     // 0.2.0: establish process identity and lifecycle management on top of
     // the two address-space roots created above. EL0 scheduling is a later step.
@@ -871,6 +880,8 @@ extern "C" fn scheduler_monitor() -> ! {
             && process::state(second_pid) == Some(process::ProcessState::Exited)
             && process::wait_status(second_pid) == Ok(42)
             && process::parent(second_pid) == Some(process::ProcessId(parent_pid_raw));
+        let spawned_child_passed = syscall::spawned_child_reaped()
+            && syscall::spawned_child_status() == 42;
 
         // Reuse an exited task slot only after this monitor task is running
         // again, proving the exited task has been switched off its own stack.
@@ -916,6 +927,7 @@ extern "C" fn scheduler_monitor() -> ! {
             && SCHEDULED_ROOT_B_OBSERVED.load(core::sync::atomic::Ordering::Acquire)
             && scheduled_user_passed
             && second_user_passed
+            && spawned_child_passed
         {
             timer::stop();
             uart.write_str("[ OK ] User process entered EL0 through scheduler\n");
@@ -925,6 +937,9 @@ extern "C" fn scheduler_monitor() -> ! {
             uart.write_str("[ OK ] User process exited through SYS_EXIT with status 42\n");
             uart.write_str("[ OK ] Multiple EL0 processes executed independently\\n");
             uart.write_str("[ OK ] Child process exit status and parent identity verified\\n");
+            uart.write_str("[ OK ] SYS_SPAWN created an independently scheduled child\\n");
+            uart.write_str("[ OK ] SYS_WAIT returned child status 42 and reaped it\\n");
+            uart.write_str("[ OK ] Spawned child address-space pages reclaimed\\n");
             uart.write_str("[ OK ] Process lifecycle synchronized with scheduler\n");
             uart.write_str("[ OK ] Kernel tasks continued after user process exit\n");
             uart.write_str("[ OK ] Timer IRQ preempted running kernel tasks\n");
