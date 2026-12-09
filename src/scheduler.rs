@@ -268,7 +268,9 @@ pub fn block_current() {
     // The saved context resumes here only after this task has been selected
     // again and its state changed back to RUNNING.
     while task_state(task_id) != Some(TaskState::Running) {
-        core::hint::spin_loop();
+        unsafe {
+            core::arch::asm!("wfi", options(nomem, nostack, preserves_flags));
+        }
     }
 }
 
@@ -297,8 +299,13 @@ pub fn block_current_if(condition: impl FnOnce() -> bool) -> bool {
     }
     restore_daif(daif);
     if blocked {
+        // A blocked task must not burn its entire time slice polling its TCB.
+        // WFI yields the core until the next timer/interrupt; the timer handler
+        // will select this task again after a wakeup and restore this context.
         while task_state(task_id) != Some(TaskState::Running) {
-            core::hint::spin_loop();
+            unsafe {
+                core::arch::asm!("wfi", options(nomem, nostack, preserves_flags));
+            }
         }
     }
     blocked
@@ -315,6 +322,10 @@ pub fn wake_process(process_id: crate::process::ProcessId) -> bool {
             let task = &mut *tasks.add(index);
             if task.process_id == process_id.0 && task.state == TaskState::Blocked {
                 task.state = TaskState::Ready;
+                let _ = crate::process::set_scheduled_state(
+                    process_id,
+                    crate::process::ProcessState::Ready,
+                );
                 found = true;
                 break;
             }
