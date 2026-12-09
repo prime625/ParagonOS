@@ -29,28 +29,52 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y qemu-system-arm
 
+      # ==========================================
+      # BUILD INDEPENDENT EL0 USER PROGRAM
+      # ==========================================
+
       - name: Build independent EL0 user program
         shell: bash
         run: |
           set -euo pipefail
 
-          # Override repository-level kernel linker flags.
-          # CARGO_ENCODED_RUSTFLAGS uses ASCII unit separators.
-          # No trailing separator is allowed.
           export CARGO_TARGET_DIR=target-user
 
-          export CARGO_ENCODED_RUSTFLAGS=$'-C\x1flink-arg=-Tuser/linker.ld\x1f-C\x1flink-arg=--gc-sections\x1f-C\x1frelocation-model=static\x1f-C\x1fcode-model=small'
+          # Absolute linker-script path.
+          USER_LINKER="${GITHUB_WORKSPACE}/user/linker.ld"
+
+          if [ ! -f "$USER_LINKER" ]; then
+            echo "ERROR: User linker script not found: $USER_LINKER"
+            exit 1
+          fi
+
+          echo "Using user linker script:"
+          ls -l "$USER_LINKER"
+
+          # Cargo encoded flags use ASCII unit separators.
+          # Do not append a trailing separator.
+          US=$'\x1f'
+
+          export CARGO_ENCODED_RUSTFLAGS="-C${US}link-arg=-T${USER_LINKER}${US}-C${US}link-arg=--gc-sections${US}-C${US}relocation-model=static${US}-C${US}code-model=small"
 
           cargo build \
             --manifest-path user/Cargo.toml \
             --release \
             --target aarch64-unknown-none
 
+      # ==========================================
+      # BUILD KERNEL
+      # ==========================================
+
       - name: Build ParagonOS kernel
         env:
           PARAGON_USER_ELF: target-user/aarch64-unknown-none/release/user_program
         run: |
           cargo build --release --target aarch64-unknown-none
+
+      # ==========================================
+      # QEMU BOOT TEST
+      # ==========================================
 
       - name: Boot-test in QEMU
         shell: bash
@@ -74,6 +98,7 @@ jobs:
           set -e
 
           cat build-output/boot.log
+
           echo "QEMU observation-window exit status: $qemu_status"
 
           required_markers=(
@@ -165,8 +190,14 @@ jobs:
             fi
           done
 
+      # ==========================================
+      # STAGE BUILD OUTPUTS
+      # ==========================================
+
       - name: Stage build outputs
         run: |
+          set -euo pipefail
+
           mkdir -p build-output
 
           cp target/aarch64-unknown-none/release/paragonos \
@@ -174,6 +205,10 @@ jobs:
 
           cp target-user/aarch64-unknown-none/release/user_program \
             build-output/user_program.elf
+
+      # ==========================================
+      # UPLOAD ARTIFACTS
+      # ==========================================
 
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
