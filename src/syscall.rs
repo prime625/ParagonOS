@@ -1,4 +1,5 @@
-//! Minimal AArch64 EL0 system-call boundary for ParagonOS 0.2.8.
+//! AArch64 EL0 system-call boundary for ParagonOS 0.2.9.
+//! SYS_WAIT now blocks atomically until a child exits.
 //!
 //! ABI: x8 = syscall number, x0 = argument/result, SVC #0.
 //! This proves EL0 entry, SVC dispatch, and controlled return to EL1.
@@ -26,6 +27,7 @@ static USER_EXIT_STATUS: core::sync::atomic::AtomicI64 = core::sync::atomic::Ato
 static USER_ELF_RAN: AtomicBool = AtomicBool::new(false);
 static SPAWNED_CHILD_PID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 static SPAWNED_CHILD_REAPED: AtomicBool = AtomicBool::new(false);
+static SPAWNED_CHILD_BLOCKED: AtomicBool = AtomicBool::new(false);
 static SPAWNED_CHILD_STATUS: core::sync::atomic::AtomicI64 = core::sync::atomic::AtomicI64::new(i64::MIN);
 static USER_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/user_program.elf"));
 
@@ -153,16 +155,29 @@ fn spawn_embedded_user(parent: crate::process::ProcessId) -> Result<crate::proce
     }
 }
 
-/// Non-blocking wait-and-reap. Returns -EAGAIN while the child is still alive;
-/// once exited, releases every user frame, reaps the PID and returns its status.
+/// Blocking wait-and-reap. The condition check and BLOCKED transition are
+/// atomic with respect to local IRQs, preventing a lost child-exit wakeup.
+/// Once the child exits, its parent is made runnable by the scheduler.
 fn wait_reap_child(parent: crate::process::ProcessId, child_raw: u64) -> u64 {
+    if child_raw == 0 || child_raw > u32::MAX as u64 {
+        return ERR_INVALID as u64;
+    }
     let child = crate::process::ProcessId(child_raw as u32);
-    if child_raw > u32::MAX as u64 || crate::process::parent(child) != Some(parent) {
+    if crate::process::parent(child) != Some(parent) {
         return ERR_NO_PROCESS as u64;
     }
+
+    // If the child has already exited, this returns immediately. Otherwise
+    // the current parent task sleeps until exit_user_current wakes its PID.
+    let blocked = crate::scheduler::block_current_if(|| {
+        matches!(crate::process::wait_status(child), Err(crate::process::ProcessError::NotExited))
+    });
+    if blocked {
+        SPAWNED_CHILD_BLOCKED.store(true, Ordering::Release);
+    }
+
     let status = match crate::process::wait_status(child) {
         Ok(code) => code,
-        Err(crate::process::ProcessError::NotExited) => return (-11i64) as u64, // EAGAIN
         Err(_) => return ERR_NO_PROCESS as u64,
     };
     let root = match crate::process::address_space_root(child) {
@@ -187,6 +202,11 @@ pub fn spawned_child_reaped() -> bool {
     SPAWNED_CHILD_REAPED.load(Ordering::Acquire)
 }
 
+/// True when the integration parent actually slept in SYS_WAIT.
+pub fn spawned_child_blocked() -> bool {
+    SPAWNED_CHILD_BLOCKED.load(Ordering::Acquire)
+}
+
 /// Exit status returned by SYS_WAIT for the integration child.
 pub fn spawned_child_status() -> i64 {
     SPAWNED_CHILD_STATUS.load(Ordering::Acquire)
@@ -204,6 +224,7 @@ fn dispatch_process_call(pid: crate::process::ProcessId, number: u64, arg0: u64)
             None => (ERR_NO_PROCESS as u64),
         },
         SYS_WAIT_STATUS => {
+            if arg0 == 0 || arg0 > u32::MAX as u64 { return ERR_INVALID as u64; }
             let target = crate::process::ProcessId(arg0 as u32);
             if process::parent(target) != Some(pid) { return ERR_NO_PROCESS as u64; }
             match process::wait_status(target) {
@@ -242,10 +263,15 @@ pub fn process_syscall_self_test(root_a: usize, root_b: usize) -> bool {
         && dispatch_process_call(child, SYS_GETSTATE, 0) == ProcessState::Running as u64;
     let exited = process::exit(child, 73).is_ok();
     let wait = dispatch_process_call(parent, SYS_WAIT_STATUS, child.0 as u64) == 73u64;
+    let rejects_zero_pid = dispatch_process_call(parent, SYS_WAIT_STATUS, 0) == ERR_INVALID as u64;
+    let rejects_wide_pid = dispatch_process_call(parent, SYS_WAIT_STATUS, u32::MAX as u64 + 1) == ERR_INVALID as u64;
+    let rejects_non_child = dispatch_process_call(child, SYS_WAIT_STATUS, parent.0 as u64) == ERR_NO_PROCESS as u64;
+    let rejects_unknown_image = dispatch_process_call(parent, SYS_SPAWN, 1) == ERR_INVALID as u64;
     let cleanup = process::reap(child).is_ok();
     let _ = process::exit(parent, 0);
     let parent_cleanup = process::reap(parent).is_ok();
-    ready && identity && exited && wait && cleanup && parent_cleanup
+    ready && identity && exited && wait && rejects_zero_pid && rejects_wide_pid
+        && rejects_non_child && rejects_unknown_image && cleanup && parent_cleanup
 }
 
 #[no_mangle]
