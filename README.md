@@ -129,3 +129,34 @@ then embeds that ELF into the kernel build. The kernel loads its PT_LOAD segment
 a private process address space, maps a user stack, enters EL0, and verifies the
 program's `SYS_EXIT` status through the SVC exception path. This is a controlled
 single-shot EL0 execution test; preemptive EL0 context switching is not yet claimed.
+
+
+# ParagonOS 0.2.8 — Dynamic EL0 Spawn, Wait, and Reclamation
+
+This milestone extends the bounded single-core process foundation with a
+runtime process lifecycle path:
+
+- `SYS_SPAWN` (x8 = 6) creates a child from the kernel-embedded AArch64 ELF.
+  The image is independently loaded into a newly allocated fixed-pool
+  address space, receives a private user stack, a generation-tagged PID, and
+  a scheduler context.
+- `SYS_WAIT` (x8 = 7) is a non-blocking wait-and-reap operation. It returns
+  `-EAGAIN` while the child is still active; after exit it returns the child's
+  status and reclaims the child's address-space frames and process record.
+- Exited scheduler slots can be reused after the task has switched off its
+  kernel stack.
+- Dynamic address-space roots D-H can be released and returned to the bounded
+  pool. Every valid user L3 mapping is returned to the physical frame allocator.
+- The independently compiled user ELF exercises parent spawn, child execution,
+  repeated wait polling, child status retrieval, and reaping in QEMU.
+
+## Scope limits
+
+This is not yet a general `fork()` implementation or arbitrary executable
+loader syscall. `SYS_SPAWN` currently selects the single ELF embedded at kernel
+build time; it does not accept an untrusted user pointer. `SYS_WAIT` polls and
+returns `-EAGAIN` instead of blocking the parent. The address-space pool and
+scheduler stacks remain fixed-capacity, the kernel remains single-core, and
+there is no general-purpose virtual-memory area manager, SMP-safe allocator,
+or robust process-group/parent-death policy. The syscall path must not be
+treated as a production security boundary.
