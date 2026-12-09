@@ -30,10 +30,19 @@ jobs:
           sudo apt-get install -y qemu-system-arm
 
       - name: Build independent EL0 user program
+        shell: bash
         run: |
-          cargo build --manifest-path user/Cargo.toml --release --target aarch64-unknown-none \
-            --config 'build.target-dir="target-user"' \
-            --config 'target.aarch64-unknown-none.rustflags=["-C","link-arg=-Tuser/linker.ld","-C","link-arg=--gc-sections","-C","relocation-model=static","-C","code-model=small","-C","target-feature=-neon,-fp-armv8"]'
+          # The repository-level .cargo/config.toml contains the kernel linker
+          # script (-Tlinker.ld). CARGO_ENCODED_RUSTFLAGS replaces configured
+          # rustflags for this invocation instead of appending to them.
+          # Cargo separates encoded arguments with ASCII unit-separator.
+          export CARGO_TARGET_DIR=target-user
+          export CARGO_ENCODED_RUSTFLAGS="$(printf '%s\037' \
+            '-C' 'link-arg=-Tuser/linker.ld' \
+            '-C' 'link-arg=--gc-sections' \
+            '-C' 'relocation-model=static' \
+            '-C' 'code-model=small')"
+          cargo build --manifest-path user/Cargo.toml --release --target aarch64-unknown-none
 
       - name: Build ParagonOS kernel
         env:
