@@ -84,7 +84,7 @@ jobs:
           mkdir -p build-output
 
           set +e
-          timeout --signal=TERM --kill-after=2s 12s qemu-system-aarch64 \
+          timeout --signal=TERM --kill-after=2s 20s qemu-system-aarch64 \
             -machine virt \
             -cpu cortex-a57 \
             -m 512M \
