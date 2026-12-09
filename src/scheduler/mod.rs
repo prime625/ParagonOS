@@ -455,9 +455,16 @@ pub fn create_user_task_with_arg(
             let tasks = addr_of_mut!(TASKS) as *mut TaskControlBlock;
             let mut slot = None;
             let mut reused_exited = false;
-            // Exited task contexts are no longer current after SYS_EXIT has
-            // selected another task, so their reserved stacks can be reused.
-            for index in 0..MAX_TASKS {
+            // User processes must never recycle the three boot-time kernel
+            // task slots. The scheduler monitor uses those stable IDs while
+            // collecting the kernel-task lifecycle/accounting regression
+            // results. A concurrently spawned EL0 service could otherwise
+            // reuse an exited Task A slot before the monitor snapshots it,
+            // making the monitor wait forever for Task A to become Exited.
+            // Keep all EL0 task allocation inside the user-task portion of
+            // the fixed pool; generic kernel create_task() retains its normal
+            // reuse policy after the monitor has captured the kernel tests.
+            for index in INITIAL_TASK_COUNT..MAX_TASKS {
                 if (*tasks.add(index)).state == TaskState::Exited {
                     slot = Some(index);
                     reused_exited = true;
@@ -465,7 +472,7 @@ pub fn create_user_task_with_arg(
                 }
             }
             if slot.is_none() {
-                for index in 0..MAX_TASKS {
+                for index in INITIAL_TASK_COUNT..MAX_TASKS {
                     if (*tasks.add(index)).state == TaskState::Unused {
                         slot = Some(index);
                         break;
