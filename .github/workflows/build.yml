@@ -32,28 +32,33 @@ jobs:
       - name: Build independent EL0 user program
         shell: bash
         run: |
-          # The repository-level .cargo/config.toml contains the kernel linker
-          # script (-Tlinker.ld). CARGO_ENCODED_RUSTFLAGS replaces configured
-          # rustflags for this invocation instead of appending to them.
-          # Cargo separates encoded arguments with ASCII unit-separator.
+          set -euo pipefail
+
+          # Override repository-level kernel linker flags.
+          # CARGO_ENCODED_RUSTFLAGS uses ASCII unit separators.
+          # No trailing separator is allowed.
           export CARGO_TARGET_DIR=target-user
-          export CARGO_ENCODED_RUSTFLAGS="$(printf '%s\037' \
-            '-C' 'link-arg=-Tuser/linker.ld' \
-            '-C' 'link-arg=--gc-sections' \
-            '-C' 'relocation-model=static' \
-            '-C' 'code-model=small')"
-          cargo build --manifest-path user/Cargo.toml --release --target aarch64-unknown-none
+
+          export CARGO_ENCODED_RUSTFLAGS=$'-C\x1flink-arg=-Tuser/linker.ld\x1f-C\x1flink-arg=--gc-sections\x1f-C\x1frelocation-model=static\x1f-C\x1fcode-model=small'
+
+          cargo build \
+            --manifest-path user/Cargo.toml \
+            --release \
+            --target aarch64-unknown-none
 
       - name: Build ParagonOS kernel
         env:
           PARAGON_USER_ELF: target-user/aarch64-unknown-none/release/user_program
-        run: cargo build --release --target aarch64-unknown-none
+        run: |
+          cargo build --release --target aarch64-unknown-none
 
       - name: Boot-test in QEMU
         shell: bash
         run: |
           set -euo pipefail
+
           mkdir -p build-output
+
           set +e
           timeout --signal=TERM --kill-after=2s 12s qemu-system-aarch64 \
             -machine virt \
@@ -64,6 +69,7 @@ jobs:
             -serial stdio \
             -kernel target/aarch64-unknown-none/release/paragonos \
             > build-output/boot.log 2>&1
+
           qemu_status=$?
           set -e
 
@@ -151,17 +157,23 @@ jobs:
             "PARAGONOS KERNEL INITIALIZED"
             "System is running."
           )
+
           for marker in "${required_markers[@]}"; do
             if ! grep -Fq "$marker" build-output/boot.log; then
               echo "Missing boot success marker: $marker"
               exit 1
             fi
           done
+
       - name: Stage build outputs
         run: |
           mkdir -p build-output
-          cp target/aarch64-unknown-none/release/paragonos build-output/paragonos.elf
-          cp target-user/aarch64-unknown-none/release/user_program build-output/user_program.elf
+
+          cp target/aarch64-unknown-none/release/paragonos \
+            build-output/paragonos.elf
+
+          cp target-user/aarch64-unknown-none/release/user_program \
+            build-output/user_program.elf
 
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
