@@ -103,7 +103,7 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.2.5\n");
+    uart.write_str("Version: 0.2.6\n");
     uart.write_str("--------------------------------\n");
     uart.write_str("[ OK ] ARM64 entry point reached\n");
     uart.write_str("[ OK ] Stack and BSS initialized\n");
@@ -539,6 +539,19 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("[ OK ] Scheduler tasks bound to independent process IDs\n");
     uart.write_str("[ OK ] Per-process TTBR0 switching enabled on context switch\n");
 
+    let scheduled_user_root = match unsafe { memory::create_additional_process_address_space() } {
+        Some(root) => root,
+        None => { uart.write_str("[FAIL] Dedicated EL0 process address space creation failed\n"); halt(); }
+    };
+    uart.write_str("[ OK ] Dedicated EL0 process address space created\n");
+    let scheduled_user_pid = match syscall::stage_scheduled_user_process(scheduled_user_root) {
+        Ok(pid) => pid,
+        Err(_) => { uart.write_str("[FAIL] Scheduler-owned EL0 process staging failed\n"); halt(); }
+    };
+    SCHEDULED_USER_PID.store(scheduled_user_pid.0, core::sync::atomic::Ordering::Release);
+    uart.write_str("[ OK ] EL0 scheduler context initialized\n");
+    uart.write_str("[ OK ] User process bound to scheduler\n");
+
     if !timer::start_masked() {
         uart.write_str("[FAIL] ARM generic physical timer initialization failed\n");
         halt();
@@ -595,6 +608,7 @@ static SYNC_RECURSIVE_GUARD_PASSED: core::sync::atomic::AtomicBool =
 static SYNC_SEMAPHORE_BOUNDS_PASSED: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
 
+static SCHEDULED_USER_PID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 static SCHEDULED_ROOT_A: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 static SCHEDULED_ROOT_B: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 static SCHEDULED_PROCESS_BINDING_PASSED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
@@ -823,6 +837,14 @@ extern "C" fn scheduler_monitor() -> ! {
         let dynamic_task_exited = dynamic_id != usize::MAX
             && scheduler::task_state(dynamic_id) == Some(scheduler::TaskState::Exited)
             && DYNAMIC_TASK_RAN.load(core::sync::atomic::Ordering::Acquire);
+        let user_pid_raw = SCHEDULED_USER_PID.load(core::sync::atomic::Ordering::Acquire);
+        let user_pid = process::ProcessId(user_pid_raw);
+        let user_process_exited = user_pid_raw != 0
+            && process::state(user_pid) == Some(process::ProcessState::Exited);
+        let user_status_ok = user_process_exited
+            && process::wait_status(user_pid) == Ok(42);
+        let user_preempted = scheduler::el0_preemption_count() > 0;
+        let scheduled_user_passed = user_status_ok && user_preempted;
 
         // Reuse an exited task slot only after this monitor task is running
         // again, proving the exited task has been switched off its own stack.
@@ -866,8 +888,16 @@ extern "C" fn scheduler_monitor() -> ! {
             && SCHEDULED_PROCESS_BINDING_PASSED.load(core::sync::atomic::Ordering::Acquire)
             && SCHEDULED_ROOT_A_OBSERVED.load(core::sync::atomic::Ordering::Acquire)
             && SCHEDULED_ROOT_B_OBSERVED.load(core::sync::atomic::Ordering::Acquire)
+            && scheduled_user_passed
         {
             timer::stop();
+            uart.write_str("[ OK ] User process entered EL0 through scheduler\n");
+            uart.write_str("[ OK ] Timer IRQ preempted EL0 execution\n");
+            uart.write_str("[ OK ] EL0 register context and SP_EL0 preserved\n");
+            uart.write_str("[ OK ] User process resumed after preemption\n");
+            uart.write_str("[ OK ] User process exited through SYS_EXIT with status 42\n");
+            uart.write_str("[ OK ] Process lifecycle synchronized with scheduler\n");
+            uart.write_str("[ OK ] Kernel tasks continued after user process exit\n");
             uart.write_str("[ OK ] Timer IRQ preempted running kernel tasks\n");
             uart.write_str("[ OK ] Round-robin context switching passed\n");
             uart.write_str("[ OK ] Process-specific address spaces followed scheduler context switches\n");
