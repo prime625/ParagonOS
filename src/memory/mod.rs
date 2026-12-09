@@ -9,6 +9,8 @@
 //! kernel image, stack, page tables, and static data are permanently reserved.
 //! This is a physical allocator, not yet a heap or general virtual-memory manager.
 
+pub mod heap;
+
 use core::hint::spin_loop;
 use core::ptr::{addr_of_mut, write_volatile};
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

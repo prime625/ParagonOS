@@ -61,30 +61,30 @@ pub fn run_user_test() -> bool {
 
 /// Load and execute the independently compiled user ELF in EL0. This is a
 /// single-shot bootstrap path; it intentionally does not claim EL0 preemption.
-pub fn run_independent_user_program(root: usize) -> Result<i64, crate::elf::ElfError> {
+pub fn run_independent_user_program(root: usize) -> Result<i64, crate::process::elf::ElfError> {
     USER_EXIT_STATUS.store(i64::MIN, Ordering::Release);
     USER_ELF_RAN.store(false, Ordering::Release);
-    let loaded = crate::elf::load(root, USER_ELF)?;
-    let stack_frame = crate::memory::allocate_frame().ok_or(crate::elf::ElfError::OutOfMemory)?;
+    let loaded = crate::process::elf::load(root, USER_ELF)?;
+    let stack_frame = crate::memory::allocate_frame().ok_or(crate::process::elf::ElfError::OutOfMemory)?;
     unsafe {
         for offset in 0..crate::memory::FRAME_SIZE {
             core::ptr::write_volatile((stack_frame as *mut u8).add(offset), 0);
         }
         if !crate::memory::map_process_user_page(root, USER_STACK_VA, stack_frame) {
             let _ = crate::memory::free_frame(stack_frame);
-            return Err(crate::elf::ElfError::MappingFailed);
+            return Err(crate::process::elf::ElfError::MappingFailed);
         }
     }
     let previous_root = crate::memory::current_address_space_root();
     if !unsafe { crate::memory::switch_address_space(root) } {
-        return Err(crate::elf::ElfError::MappingFailed);
+        return Err(crate::process::elf::ElfError::MappingFailed);
     }
     let stack_top = USER_STACK_VA + crate::memory::FRAME_SIZE;
     unsafe { enter_user_mode(loaded.entry, stack_top); }
     unsafe { let _ = crate::memory::switch_address_space(previous_root); }
     let status = USER_EXIT_STATUS.load(Ordering::Acquire);
     if !USER_ELF_RAN.load(Ordering::Acquire) || status == i64::MIN {
-        return Err(crate::elf::ElfError::InvalidEntry);
+        return Err(crate::process::elf::ElfError::InvalidEntry);
     }
     Ok(status)
 }
@@ -93,7 +93,7 @@ pub fn run_independent_user_program(root: usize) -> Result<i64, crate::elf::ElfE
 /// mapped EL0 stack, and register it as a scheduler-owned user process.
 pub fn stage_scheduled_user_process(
     root: usize,
-) -> Result<crate::process::ProcessId, crate::elf::ElfError> {
+) -> Result<crate::process::ProcessId, crate::process::elf::ElfError> {
     stage_scheduled_user_process_with_parent(root, None)
 }
 
@@ -103,24 +103,24 @@ pub fn stage_scheduled_user_process(
 pub fn stage_scheduled_user_process_with_parent(
     root: usize,
     parent: Option<crate::process::ProcessId>,
-) -> Result<crate::process::ProcessId, crate::elf::ElfError> {
-    let loaded = crate::elf::load(root, USER_ELF)?;
-    let stack_frame = crate::memory::allocate_frame().ok_or(crate::elf::ElfError::OutOfMemory)?;
+) -> Result<crate::process::ProcessId, crate::process::elf::ElfError> {
+    let loaded = crate::process::elf::load(root, USER_ELF)?;
+    let stack_frame = crate::memory::allocate_frame().ok_or(crate::process::elf::ElfError::OutOfMemory)?;
     unsafe {
         for offset in 0..crate::memory::FRAME_SIZE {
             core::ptr::write_volatile((stack_frame as *mut u8).add(offset), 0);
         }
         if !crate::memory::map_process_user_page(root, USER_STACK_VA, stack_frame) {
             let _ = crate::memory::free_frame(stack_frame);
-            return Err(crate::elf::ElfError::MappingFailed);
+            return Err(crate::process::elf::ElfError::MappingFailed);
         }
     }
     let pid = crate::process::create(root, parent)
-        .map_err(|_| crate::elf::ElfError::MappingFailed)?;
+        .map_err(|_| crate::process::elf::ElfError::MappingFailed)?;
     if crate::process::mark_ready(pid).is_err() {
         let _ = crate::process::abort_create(pid);
         let _ = crate::process::reap(pid);
-        return Err(crate::elf::ElfError::MappingFailed);
+        return Err(crate::process::elf::ElfError::MappingFailed);
     }
     let stack_top = USER_STACK_VA + crate::memory::FRAME_SIZE;
     // Parent-linked processes receive a non-zero startup argument. The tiny
@@ -131,7 +131,7 @@ pub fn stage_scheduled_user_process_with_parent(
     ).is_none() {
         let _ = crate::process::abort_create(pid);
         let _ = crate::process::reap(pid);
-        return Err(crate::elf::ElfError::MappingFailed);
+        return Err(crate::process::elf::ElfError::MappingFailed);
     }
     Ok(pid)
 }

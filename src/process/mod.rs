@@ -5,6 +5,8 @@
 //! can bind process records to saved EL0 execution contexts. The memory module
 //! still supplies a bounded user-page window rather than a general VM manager.
 
+pub mod elf;
+
 use core::ptr::addr_of_mut;
 
 pub const MAX_PROCESSES: usize = 8;

@@ -161,3 +161,58 @@ multi-image registry. Address spaces and scheduler stacks remain fixed-capacity,
 the kernel remains single-core, and there is no general-purpose virtual-memory
 area manager, SMP-safe allocator, or robust process-group/parent-death policy.
 The syscall path is still a development ABI, not a production security boundary.
+
+
+# Current Source Layout
+
+The 0.2.9 source-organization refactor groups the kernel into modules by
+responsibility. This is a code-organization change: it is intended to preserve
+the existing kernel behavior and does not, by itself, add new runtime
+capabilities.
+
+```text
+src/
+├── main.rs                 # Kernel entry point and boot/test orchestration
+├── arch/
+│   └── aarch64/            # AArch64 boot, exception vectors, and timer support
+├── drivers/                # Hardware drivers (currently PL011 UART)
+├── memory/                 # Physical memory management and heap
+├── process/                # Process management and ELF loading
+├── scheduler/              # Task scheduling and context switching
+├── ipc/                    # Inter-process communication
+├── sync/                   # Kernel synchronization primitives
+├── object/                 # Kernel objects and task-local handles
+└── syscall/                # EL0 system-call interface and dispatch
+```
+
+## Module responsibilities
+
+- `arch/aarch64/` contains architecture-specific startup assembly, exception
+  vectors, and timer support. Architecture-specific code should remain here
+  rather than being mixed into general kernel services.
+- `drivers/` contains hardware-facing drivers. The current UART driver provides
+  the PL011 serial output used by the QEMU bring-up and boot tests.
+- `memory/` owns memory-management code, including the kernel heap.
+- `process/` owns process lifecycle management and executable-image loading.
+- `scheduler/` owns task scheduling and context switching.
+- `ipc/` provides message-passing primitives.
+- `sync/` provides mutexes, semaphores, and wait-queue primitives.
+- `object/` manages kernel objects and task-local handles.
+- `syscall/` defines and dispatches the user-to-kernel system-call interface.
+- `main.rs` remains the top-level kernel entry and currently coordinates the
+  boot-time integration checks. It should become thinner as initialization
+  and subsystem startup are extracted into dedicated modules.
+
+## Current platform status
+
+The current development target is AArch64 under QEMU `virt`, using a single
+CPU and the PL011 serial console. The 0.2.9 milestone includes scheduler-managed
+EL0 execution, multiple processes, process spawning, blocking wait, child-exit
+wakeup, and reclamation of a spawned child's address-space resources, as
+covered by the project's CI boot tests.
+
+The source layout does not imply that all planned operating-system facilities
+already exist. In particular, this milestone does not yet provide a general
+filesystem, disk-backed executable discovery, a graphical desktop, or a
+production-ready mobile application environment. Those capabilities require
+separate implementation milestones.

@@ -1,0 +1,33 @@
+ParagonOS 0.2.9 source-layout migration
+
+1. Extract this patch into the repository root, preserving paths.
+2. Remove the old source files listed below (they have moved into module directories).
+
+Run from the repository root in Termux:
+
+rm -f src/boot.s src/vectors.s src/timer.rs src/heap.rs src/memory.rs \
+  src/process.rs src/elf.rs src/scheduler.rs src/ipc.rs src/sync.rs \
+  src/object.rs src/syscall.rs
+
+The new module layout is:
+
+src/main.rs
+src/arch/mod.rs
+src/arch/aarch64/mod.rs
+src/arch/aarch64/boot.s
+src/arch/aarch64/vectors.s
+src/arch/aarch64/timer.rs
+src/drivers/mod.rs
+src/drivers/uart.rs
+src/memory/mod.rs
+src/memory/heap.rs
+src/process/mod.rs
+src/process/elf.rs
+src/scheduler/mod.rs
+src/ipc/mod.rs
+src/sync/mod.rs
+src/object/mod.rs
+src/syscall/mod.rs
+
+No kernel behavior is intentionally changed by this migration. The existing
+QEMU CI workflow remains the authoritative build and boot regression test.
