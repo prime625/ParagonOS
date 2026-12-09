@@ -110,7 +110,7 @@ and result, and `SVC #0`. This milestone does not yet provide a general user
 pointer validation/copy layer or independently scheduled EL0 contexts.
 
 
-## 0.2.4 — ELF64 loader foundation
+## 0.2.5 — ELF64 loader foundation
 
 Adds a bounded ELF64 little-endian AArch64 `ET_EXEC` loader for the two
 bootstrap process address spaces. It validates ELF/program headers, accepts
@@ -120,3 +120,12 @@ contents, and zero-fills BSS. Writable+executable segments are rejected.
 
 Not yet supported: `ET_DYN`, dynamic linking, relocations, TLS, argument/env
 stack construction, general virtual-memory areas, or arbitrary process roots.
+
+
+## 0.2.5 — independently compiled EL0 program
+
+The CI pipeline builds `user/` as a separate `aarch64-unknown-none` Rust executable,
+then embeds that ELF into the kernel build. The kernel loads its PT_LOAD segment into
+a private process address space, maps a user stack, enters EL0, and verifies the
+program's `SYS_EXIT` status through the SVC exception path. This is a controlled
+single-shot EL0 execution test; preemptive EL0 context switching is not yet claimed.
