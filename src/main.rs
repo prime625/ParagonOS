@@ -103,7 +103,7 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.2.8\n");
+    uart.write_str("Version: 0.2.9\n");
     uart.write_str("--------------------------------\n");
     uart.write_str("[ OK ] ARM64 entry point reached\n");
     uart.write_str("[ OK ] Stack and BSS initialized\n");
@@ -365,7 +365,7 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("[ OK ] Same virtual address resolves to process-private frames\n");
     uart.write_str("[ OK ] Process address-space data isolation test passed\n");
 
-    // 0.2.8: verify that dynamic process roots return all owned user frames
+    // 0.2.9: retain the dynamic process-root reclamation regression test
     // and that a released fixed-pool slot can be allocated again.
     if !unsafe { memory::dynamic_address_space_reclaim_self_test() } {
         uart.write_str("[FAIL] Dynamic address-space reclamation self-test failed\n");
@@ -391,6 +391,7 @@ pub extern "C" fn kernel_main() -> ! {
     }
     uart.write_str("[ OK ] Process-aware GETPID and GETPPID syscalls passed\n");
     uart.write_str("[ OK ] Process-aware state and wait-status syscalls passed\n");
+    uart.write_str("[ OK ] Syscall PID, parent-permission, and image-selector validation passed\n");
     if !elf::validation_self_test() {
         uart.write_str("[FAIL] ELF64 format validation self-test failed\n");
         halt();
@@ -881,6 +882,7 @@ extern "C" fn scheduler_monitor() -> ! {
             && process::wait_status(second_pid) == Ok(42)
             && process::parent(second_pid) == Some(process::ProcessId(parent_pid_raw));
         let spawned_child_passed = syscall::spawned_child_reaped()
+            && syscall::spawned_child_blocked()
             && syscall::spawned_child_status() == 42;
 
         // Reuse an exited task slot only after this monitor task is running
@@ -938,7 +940,8 @@ extern "C" fn scheduler_monitor() -> ! {
             uart.write_str("[ OK ] Multiple EL0 processes executed independently\\n");
             uart.write_str("[ OK ] Child process exit status and parent identity verified\\n");
             uart.write_str("[ OK ] SYS_SPAWN created an independently scheduled child\\n");
-            uart.write_str("[ OK ] SYS_WAIT returned child status 42 and reaped it\\n");
+            uart.write_str("[ OK ] SYS_WAIT blocked parent until child exit and returned status 42\\n");
+            uart.write_str("[ OK ] Parent resumed after child-exit wakeup\\n");
             uart.write_str("[ OK ] Spawned child address-space pages reclaimed\\n");
             uart.write_str("[ OK ] Process lifecycle synchronized with scheduler\n");
             uart.write_str("[ OK ] Kernel tasks continued after user process exit\n");
