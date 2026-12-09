@@ -68,6 +68,29 @@ static mut PROCESS_C_TABLES: AddressSpaceTables = AddressSpaceTables {
 };
 static mut PROCESS_C_INITIALIZED: bool = false;
 
+static mut PROCESS_D_TABLES: AddressSpaceTables = AddressSpaceTables {
+    l1: PageTable([0; ENTRIES]), l2_low: PageTable([0; ENTRIES]),
+    l2_ram: PageTable([0; ENTRIES]), user_l3: PageTable([0; ENTRIES]),
+};
+static mut PROCESS_E_TABLES: AddressSpaceTables = AddressSpaceTables {
+    l1: PageTable([0; ENTRIES]), l2_low: PageTable([0; ENTRIES]),
+    l2_ram: PageTable([0; ENTRIES]), user_l3: PageTable([0; ENTRIES]),
+};
+static mut PROCESS_F_TABLES: AddressSpaceTables = AddressSpaceTables {
+    l1: PageTable([0; ENTRIES]), l2_low: PageTable([0; ENTRIES]),
+    l2_ram: PageTable([0; ENTRIES]), user_l3: PageTable([0; ENTRIES]),
+};
+static mut PROCESS_G_TABLES: AddressSpaceTables = AddressSpaceTables {
+    l1: PageTable([0; ENTRIES]), l2_low: PageTable([0; ENTRIES]),
+    l2_ram: PageTable([0; ENTRIES]), user_l3: PageTable([0; ENTRIES]),
+};
+static mut PROCESS_H_TABLES: AddressSpaceTables = AddressSpaceTables {
+    l1: PageTable([0; ENTRIES]), l2_low: PageTable([0; ENTRIES]),
+    l2_ram: PageTable([0; ENTRIES]), user_l3: PageTable([0; ENTRIES]),
+};
+static mut PROCESS_DYNAMIC_INITIALIZED: [bool; 5] = [false; 5];
+
+
 pub const PROTECTION_USER_VA: usize = 0x5FE0_0000;
 pub const PROTECTION_KERNEL_VA: usize = 0x5FE0_1000;
 /// Private user mapping window shared by virtual address, not physical backing.
@@ -326,6 +349,18 @@ unsafe fn process_tables_for_root(root: usize) -> Option<*mut AddressSpaceTables
     } else if PROCESS_C_INITIALIZED && addr_of_mut!((*c).l1.0) as usize == root {
         Some(c)
     } else {
+        let candidates = [
+            addr_of_mut!(PROCESS_D_TABLES), addr_of_mut!(PROCESS_E_TABLES),
+            addr_of_mut!(PROCESS_F_TABLES), addr_of_mut!(PROCESS_G_TABLES),
+            addr_of_mut!(PROCESS_H_TABLES),
+        ];
+        for index in 0..candidates.len() {
+            let candidate = candidates[index];
+            if PROCESS_DYNAMIC_INITIALIZED[index]
+                && addr_of_mut!((*candidate).l1.0) as usize == root {
+                return Some(candidate);
+            }
+        }
         None
     }
 }
@@ -579,6 +614,27 @@ pub unsafe fn create_additional_process_address_space() -> Option<usize> {
     PROCESS_C_INITIALIZED = true;
     Some(root)
 }
+
+/// Allocate one of five additional bounded process address spaces (D-H).
+/// Each slot has private L1/L2 tables and a private 2 MiB EL0 mapping window.
+/// This is a fixed-capacity pool, not an unbounded virtual-memory manager.
+pub unsafe fn create_process_address_space() -> Option<usize> {
+    let candidates = [
+        addr_of_mut!(PROCESS_D_TABLES), addr_of_mut!(PROCESS_E_TABLES),
+        addr_of_mut!(PROCESS_F_TABLES), addr_of_mut!(PROCESS_G_TABLES),
+        addr_of_mut!(PROCESS_H_TABLES),
+    ];
+    for index in 0..candidates.len() {
+        if !PROCESS_DYNAMIC_INITIALIZED[index] {
+            let root = clone_bootstrap_tables(candidates[index]);
+            if root == 0 || root % FRAME_SIZE != 0 { return None; }
+            PROCESS_DYNAMIC_INITIALIZED[index] = true;
+            return Some(root);
+        }
+    }
+    None
+}
+
 
 /// Switch TTBR0_EL1 to a valid aligned root and invalidate cached translations.
 pub unsafe fn switch_address_space(root: usize) -> bool {
