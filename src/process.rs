@@ -1,11 +1,9 @@
-//! Fixed-capacity process table for the first ParagonOS user-process milestone.
+//! Fixed-capacity process table for ParagonOS user processes.
 //!
 //! This module owns process identity, parent relationships, address-space-root
-//! association, lifecycle transitions, exit status, and reaping. It does not yet
-//! schedule EL0 processes or own virtual-memory mappings. The memory module
-//! currently supplies a bounded private user-page window for the two bootstrap
-//! address spaces; a general VM manager, user stacks, and scheduler integration
-//! remain future work.
+//! association, lifecycle transitions, exit status, and reaping. The scheduler
+//! can bind process records to saved EL0 execution contexts. The memory module
+//! still supplies a bounded user-page window rather than a general VM manager.
 
 use core::ptr::addr_of_mut;
 
