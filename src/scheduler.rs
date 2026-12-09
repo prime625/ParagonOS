@@ -268,9 +268,10 @@ pub fn block_current() {
     // The saved context resumes here only after this task has been selected
     // again and its state changed back to RUNNING.
     while task_state(task_id) != Some(TaskState::Running) {
-        unsafe {
-            core::arch::asm!("wfi", options(nomem, nostack, preserves_flags));
-        }
+        // Keep the proven 0.2.8 polling wait here: the timer IRQ performs the
+        // actual context switch, and WFI in this trampoline has caused the
+        // QEMU synchronization test to stop making forward progress.
+        core::hint::spin_loop();
     }
 }
 
@@ -299,13 +300,10 @@ pub fn block_current_if(condition: impl FnOnce() -> bool) -> bool {
     }
     restore_daif(daif);
     if blocked {
-        // A blocked task must not burn its entire time slice polling its TCB.
-        // WFI yields the core until the next timer/interrupt; the timer handler
-        // will select this task again after a wakeup and restore this context.
+        // Preserve the 0.2.8 scheduler wait trampoline. The timer IRQ selects
+        // runnable tasks; this loop only waits for this task to be selected.
         while task_state(task_id) != Some(TaskState::Running) {
-            unsafe {
-                core::arch::asm!("wfi", options(nomem, nostack, preserves_flags));
-            }
+            core::hint::spin_loop();
         }
     }
     blocked
