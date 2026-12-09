@@ -103,7 +103,7 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.2.6\n");
+    uart.write_str("Version: 0.2.7\n");
     uart.write_str("--------------------------------\n");
     uart.write_str("[ OK ] ARM64 entry point reached\n");
     uart.write_str("[ OK ] Stack and BSS initialized\n");
@@ -551,6 +551,23 @@ pub extern "C" fn kernel_main() -> ! {
     SCHEDULED_USER_PID.store(scheduled_user_pid.0, core::sync::atomic::Ordering::Release);
     uart.write_str("[ OK ] EL0 scheduler context initialized\n");
     uart.write_str("[ OK ] User process bound to scheduler\n");
+    // 0.2.7: a second independently mapped EL0 process, parented to process A.
+    let second_user_root = match unsafe { memory::create_process_address_space() } {
+        Some(root) => root,
+        None => { uart.write_str("[FAIL] Second process address-space allocation failed\\n"); halt(); }
+    };
+    let second_user_pid = match syscall::stage_scheduled_user_process_with_parent(
+        second_user_root, Some(scheduled_process_a)
+    ) {
+        Ok(pid) => pid,
+        Err(_) => { uart.write_str("[FAIL] Second EL0 process staging failed\\n"); halt(); }
+    };
+    SCHEDULED_USER_PID_SECOND.store(second_user_pid.0, core::sync::atomic::Ordering::Release);
+    SCHEDULED_PARENT_PID.store(scheduled_process_a.0, core::sync::atomic::Ordering::Release);
+    uart.write_str("[ OK ] Bounded process address-space pool allocated second root\\n");
+    uart.write_str("[ OK ] Second independent EL0 process created with unique PID\\n");
+    uart.write_str("[ OK ] Parent-child process relationship assigned\\n");
+    uart.write_str("[ OK ] Two independent ELF process contexts staged\\n");
 
     if !timer::start_masked() {
         uart.write_str("[FAIL] ARM generic physical timer initialization failed\n");
@@ -609,6 +626,8 @@ static SYNC_SEMAPHORE_BOUNDS_PASSED: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
 
 static SCHEDULED_USER_PID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static SCHEDULED_USER_PID_SECOND: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static SCHEDULED_PARENT_PID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 static SCHEDULED_ROOT_A: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 static SCHEDULED_ROOT_B: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 static SCHEDULED_PROCESS_BINDING_PASSED: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
@@ -845,6 +864,13 @@ extern "C" fn scheduler_monitor() -> ! {
             && process::wait_status(user_pid) == Ok(42);
         let user_preempted = scheduler::el0_preemption_count() > 0;
         let scheduled_user_passed = user_status_ok && user_preempted;
+        let second_pid_raw = SCHEDULED_USER_PID_SECOND.load(core::sync::atomic::Ordering::Acquire);
+        let second_pid = process::ProcessId(second_pid_raw);
+        let parent_pid_raw = SCHEDULED_PARENT_PID.load(core::sync::atomic::Ordering::Acquire);
+        let second_user_passed = second_pid_raw != 0
+            && process::state(second_pid) == Some(process::ProcessState::Exited)
+            && process::wait_status(second_pid) == Ok(42)
+            && process::parent(second_pid) == Some(process::ProcessId(parent_pid_raw));
 
         // Reuse an exited task slot only after this monitor task is running
         // again, proving the exited task has been switched off its own stack.
@@ -889,6 +915,7 @@ extern "C" fn scheduler_monitor() -> ! {
             && SCHEDULED_ROOT_A_OBSERVED.load(core::sync::atomic::Ordering::Acquire)
             && SCHEDULED_ROOT_B_OBSERVED.load(core::sync::atomic::Ordering::Acquire)
             && scheduled_user_passed
+            && second_user_passed
         {
             timer::stop();
             uart.write_str("[ OK ] User process entered EL0 through scheduler\n");
@@ -896,6 +923,8 @@ extern "C" fn scheduler_monitor() -> ! {
             uart.write_str("[ OK ] EL0 register context and SP_EL0 preserved\n");
             uart.write_str("[ OK ] User process resumed after preemption\n");
             uart.write_str("[ OK ] User process exited through SYS_EXIT with status 42\n");
+            uart.write_str("[ OK ] Multiple EL0 processes executed independently\\n");
+            uart.write_str("[ OK ] Child process exit status and parent identity verified\\n");
             uart.write_str("[ OK ] Process lifecycle synchronized with scheduler\n");
             uart.write_str("[ OK ] Kernel tasks continued after user process exit\n");
             uart.write_str("[ OK ] Timer IRQ preempted running kernel tasks\n");
