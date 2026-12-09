@@ -102,7 +102,7 @@ jobs:
           echo "QEMU observation-window exit status: $qemu_status"
 
           required_markers=(
-            "Version: 0.2.7"
+            "Version: 0.2.8"
             "[ OK ] MMU enabled at EL1"
             "[ OK ] Frame allocation test passed"
             "[ OK ] Frame deallocation test passed"
@@ -133,6 +133,8 @@ jobs:
             "[ OK ] Kernel identity mappings remain EL0-inaccessible"
             "[ OK ] Same virtual address resolves to process-private frames"
             "[ OK ] Process address-space data isolation test passed"
+            "[ OK ] Dynamic process address-space frame reclamation passed"
+            "[ OK ] Released address-space pool slot reused successfully"
             "[ OK ] Kernel heap initialized (64 KiB fixed region)"
             "[ OK ] Kernel heap alignment test passed"
             "[ OK ] Kernel heap data integrity test passed"
@@ -193,6 +195,9 @@ jobs:
             "[ OK ] Two independent ELF process contexts staged"
             "[ OK ] Multiple EL0 processes executed independently"
             "[ OK ] Child process exit status and parent identity verified"
+            "[ OK ] SYS_SPAWN created an independently scheduled child"
+            "[ OK ] SYS_WAIT returned child status 42 and reaped it"
+            "[ OK ] Spawned child address-space pages reclaimed"
             "[ OK ] Process lifecycle synchronized with scheduler"
             "[ OK ] Kernel tasks continued after user process exit"
             "PARAGONOS KERNEL INITIALIZED"
@@ -229,7 +234,7 @@ jobs:
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-0.2.7
+          name: paragonos-0.2.8
           path: build-output/
           if-no-files-found: error
           retention-days: 14
