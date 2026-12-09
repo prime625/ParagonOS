@@ -29,7 +29,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y qemu-system-arm
 
+      - name: Build independent EL0 user program
+        run: |
+          cargo build --manifest-path user/Cargo.toml --release --target aarch64-unknown-none \
+            --config 'build.target-dir="target-user"' \
+            --config 'target.aarch64-unknown-none.rustflags=["-C","link-arg=-Tuser/linker.ld","-C","link-arg=--gc-sections","-C","relocation-model=static","-C","code-model=small","-C","target-feature=-neon,-fp-armv8"]'
+
       - name: Build ParagonOS kernel
+        env:
+          PARAGON_USER_ELF: target-user/aarch64-unknown-none/release/user_program
         run: cargo build --release --target aarch64-unknown-none
 
       - name: Boot-test in QEMU
@@ -54,7 +62,7 @@ jobs:
           echo "QEMU observation-window exit status: $qemu_status"
 
           required_markers=(
-            "Version: 0.2.4"
+            "Version: 0.2.5"
             "[ OK ] MMU enabled at EL1"
             "[ OK ] Frame allocation test passed"
             "[ OK ] Frame deallocation test passed"
@@ -128,6 +136,9 @@ jobs:
             "[ OK ] SVC syscall dispatcher responded"
             "[ OK ] User task returned to EL1 via exit syscall"
             "[ OK ] User/kernel privilege transition test passed"
+            "[ OK ] Independent user ELF staged in kernel image"
+            "[ OK ] Independently compiled user ELF executed in EL0"
+            "[ OK ] User ELF SYS_EXIT returned status 42"
             "PARAGONOS KERNEL INITIALIZED"
             "System is running."
           )
@@ -141,11 +152,12 @@ jobs:
         run: |
           mkdir -p build-output
           cp target/aarch64-unknown-none/release/paragonos build-output/paragonos.elf
+          cp target-user/aarch64-unknown-none/release/user_program build-output/user_program.elf
 
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-0.2.4
+          name: paragonos-0.2.5
           path: build-output/
           if-no-files-found: error
           retention-days: 14
