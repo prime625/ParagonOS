@@ -16,3 +16,7 @@ strip = false
 [[bin]]
 name = "user_program"
 path = "src/main.rs"
+
+[[bin]]
+name = "paragon-init"
+path = "src/init.rs"

@@ -1,4 +1,4 @@
-//! AArch64 EL0 system-call boundary for ParagonOS 0.2.9.
+//! AArch64 EL0 system-call boundary for ParagonOS 0.3.0.
 //! SYS_WAIT now blocks atomically until a child exits.
 //!
 //! ABI: x8 = syscall number, x0 = argument/result, SVC #0.
@@ -30,6 +30,9 @@ static SPAWNED_CHILD_REAPED: AtomicBool = AtomicBool::new(false);
 static SPAWNED_CHILD_BLOCKED: AtomicBool = AtomicBool::new(false);
 static SPAWNED_CHILD_STATUS: core::sync::atomic::AtomicI64 = core::sync::atomic::AtomicI64::new(i64::MIN);
 static USER_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/user_program.elf"));
+static INIT_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/init.elf"));
+static INIT_PROCESS_PID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static INIT_PROCESS_EXITED: AtomicBool = AtomicBool::new(false);
 
 #[repr(align(16))]
 struct UserStack([u8; 4096]);
@@ -97,6 +100,38 @@ pub fn stage_scheduled_user_process(
     stage_scheduled_user_process_with_parent(root, None)
 }
 
+/// Stage the first ParagonOS init executable as an independently scheduled EL0 process.
+pub fn stage_init_process(
+    root: usize,
+) -> Result<crate::process::ProcessId, crate::process::elf::ElfError> {
+    let loaded = crate::process::elf::load(root, INIT_ELF)?;
+    let stack_frame = crate::memory::allocate_frame().ok_or(crate::process::elf::ElfError::OutOfMemory)?;
+    unsafe {
+        for offset in 0..crate::memory::FRAME_SIZE {
+            core::ptr::write_volatile((stack_frame as *mut u8).add(offset), 0);
+        }
+        if !crate::memory::map_process_user_page(root, USER_STACK_VA, stack_frame) {
+            let _ = crate::memory::free_frame(stack_frame);
+            return Err(crate::process::elf::ElfError::MappingFailed);
+        }
+    }
+    let pid = crate::process::create(root, None)
+        .map_err(|_| crate::process::elf::ElfError::MappingFailed)?;
+    if crate::process::mark_ready(pid).is_err() {
+        let _ = crate::process::abort_create(pid);
+        let _ = crate::process::reap(pid);
+        return Err(crate::process::elf::ElfError::MappingFailed);
+    }
+    INIT_PROCESS_PID.store(pid.0, Ordering::Release);
+    INIT_PROCESS_EXITED.store(false, Ordering::Release);
+    if crate::scheduler::create_user_task(loaded.entry, USER_STACK_VA + crate::memory::FRAME_SIZE, pid, root).is_none() {
+        let _ = crate::process::abort_create(pid);
+        let _ = crate::process::reap(pid);
+        return Err(crate::process::elf::ElfError::MappingFailed);
+    }
+    Ok(pid)
+}
+
 /// Stage another independently address-spaced EL0 instance, optionally linked
 /// to a parent process. Each invocation loads the ELF into a distinct root,
 /// allocates a private user stack, creates a PID, and reserves a scheduler slot.
@@ -134,6 +169,11 @@ pub fn stage_scheduled_user_process_with_parent(
         return Err(crate::process::elf::ElfError::MappingFailed);
     }
     Ok(pid)
+}
+
+/// True after the init executable has reached SYS_EXIT from EL0.
+pub fn init_process_completed() -> bool {
+    INIT_PROCESS_EXITED.load(Ordering::Acquire)
 }
 
 /// Spawn the kernel-embedded, independently compiled ELF as a child of `parent`.
@@ -316,7 +356,10 @@ pub extern "C" fn sync_handler(context: *mut InterruptContext) -> *mut Interrupt
                 USER_TEST_OK.store(frame.x[0] == 1, Ordering::Release);
                 USER_EXIT_STATUS.store(frame.x[0] as i64, Ordering::Release);
                 USER_ELF_RAN.store(true, Ordering::Release);
-                if crate::scheduler::current_process_id().is_some() {
+                if let Some(current_pid) = crate::scheduler::current_process_id() {
+                    if current_pid.0 == INIT_PROCESS_PID.load(Ordering::Acquire) && frame.x[0] == 0 {
+                        INIT_PROCESS_EXITED.store(true, Ordering::Release);
+                    }
                     return crate::scheduler::exit_user_current(context, frame.x[0] as i32);
                 }
                 frame.elr = user_return_trampoline as usize as u64;

@@ -216,3 +216,22 @@ already exist. In particular, this milestone does not yet provide a general
 filesystem, disk-backed executable discovery, a graphical desktop, or a
 production-ready mobile application environment. Those capabilities require
 separate implementation milestones.
+
+# ParagonOS 0.3.0 — Initial userland
+
+Version 0.3.0 begins the transition from a kernel-only development image to an
+operating system that launches independently compiled user programs. The build
+now produces a separate AArch64 `paragon-init` ELF, embeds it as a boot-time
+program image, loads it through the existing ELF64 loader into a private process
+address space, and registers it as an EL0 scheduler task. Init uses the existing
+`SYS_GETPID` and `SYS_EXIT` ABI to verify its process identity and terminate
+cleanly.
+
+The existing 0.2.9 scheduler, process, syscall, IPC, synchronization, and ELF
+regression workload remains in place. The executable image is currently staged
+into the kernel at build time; there is not yet a filesystem, persistent program
+store, general executable lookup service, service manager, or interactive shell.
+Those are follow-on userland milestones, not capabilities claimed by 0.3.0.
+
+User programs live under `user/`. `user/src/main.rs` is the existing process
+regression workload, while `user/src/init.rs` is the first init executable.

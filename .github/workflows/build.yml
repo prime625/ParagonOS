@@ -60,7 +60,8 @@ jobs:
           cargo build \
             --manifest-path user/Cargo.toml \
             --release \
-            --target aarch64-unknown-none
+            --target aarch64-unknown-none \
+            --bins
 
       # ==========================================
       # BUILD KERNEL
@@ -69,6 +70,7 @@ jobs:
       - name: Build ParagonOS kernel
         env:
           PARAGON_USER_ELF: target-user/aarch64-unknown-none/release/user_program
+          PARAGON_INIT_ELF: target-user/aarch64-unknown-none/release/paragon-init
         run: |
           cargo build --release --target aarch64-unknown-none
 
@@ -102,7 +104,7 @@ jobs:
           echo "QEMU observation-window exit status: $qemu_status"
 
           required_markers=(
-            "Version: 0.2.9"
+            "Version: 0.3.0"
             "[ OK ] MMU enabled at EL1"
             "[ OK ] Frame allocation test passed"
             "[ OK ] Frame deallocation test passed"
@@ -194,6 +196,10 @@ jobs:
             "[ OK ] Second independent EL0 process created with unique PID"
             "[ OK ] Parent-child process relationship assigned"
             "[ OK ] Two independent ELF process contexts staged"
+            "[ OK ] Init ELF loaded into private address space"
+            "[ OK ] Init process scheduled for EL0 execution"
+            "[ OK ] Initial userland process staged"
+            "[ OK ] Init process executed in EL0 and exited successfully"
             "[ OK ] Multiple EL0 processes executed independently"
             "[ OK ] Child process exit status and parent identity verified"
             "[ OK ] SYS_SPAWN created an independently scheduled child"
@@ -229,6 +235,9 @@ jobs:
           cp target-user/aarch64-unknown-none/release/user_program \
             build-output/user_program.elf
 
+          cp target-user/aarch64-unknown-none/release/paragon-init \
+            build-output/paragon-init.elf
+
       # ==========================================
       # UPLOAD ARTIFACTS
       # ==========================================
@@ -236,7 +245,7 @@ jobs:
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-0.2.9
+          name: paragonos-0.3.0
           path: build-output/
           if-no-files-found: error
           retention-days: 14

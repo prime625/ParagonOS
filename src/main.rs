@@ -53,7 +53,7 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.2.9\n");
+    uart.write_str("Version: 0.3.0\n");
     uart.write_str("--------------------------------\n");
     uart.write_str("[ OK ] ARM64 entry point reached\n");
     uart.write_str("[ OK ] Stack and BSS initialized\n");
@@ -529,6 +529,22 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("[ OK ] Parent-child process relationship assigned\\n");
     uart.write_str("[ OK ] Two independent ELF process contexts staged\\n");
 
+    // 0.3.0: first independently compiled userland process.
+    uart.write_str("\nStarting init...\n");
+    let init_root = match unsafe { memory::create_process_address_space() } {
+        Some(root) => root,
+        None => { uart.write_str("[FAIL] Init address-space allocation failed\n"); halt(); }
+    };
+    let init_pid = match syscall::stage_init_process(init_root) {
+        Ok(pid) => pid,
+        Err(_) => { uart.write_str("[FAIL] Init ELF staging failed\n"); halt(); }
+    };
+    uart.write_str("[ OK ] Init ELF loaded into private address space\n");
+    uart.write_str("[ OK ] Init process created with PID ");
+    uart.write_dec(init_pid.0 as usize);
+    uart.write_str("\n[ OK ] Init process scheduled for EL0 execution\n");
+    uart.write_str("[ OK ] Initial userland process staged\n");
+
     if !timer::start_masked() {
         uart.write_str("[FAIL] ARM generic physical timer initialization failed\n");
         halt();
@@ -884,6 +900,7 @@ extern "C" fn scheduler_monitor() -> ! {
             && scheduled_user_passed
             && second_user_passed
             && spawned_child_passed
+            && syscall::init_process_completed()
         {
             timer::stop();
             uart.write_str("[ OK ] User process entered EL0 through scheduler\n");
@@ -897,6 +914,7 @@ extern "C" fn scheduler_monitor() -> ! {
             uart.write_str("[ OK ] SYS_WAIT blocked parent until child exit and returned status 42\\n");
             uart.write_str("[ OK ] Parent resumed after child-exit wakeup\\n");
             uart.write_str("[ OK ] Spawned child address-space pages reclaimed\\n");
+            uart.write_str("[ OK ] Init process executed in EL0 and exited successfully\n");
             uart.write_str("[ OK ] Process lifecycle synchronized with scheduler\n");
             uart.write_str("[ OK ] Kernel tasks continued after user process exit\n");
             uart.write_str("[ OK ] Timer IRQ preempted running kernel tasks\n");
