@@ -3,34 +3,56 @@
 
 use core::panic::PanicInfo;
 
-// A standalone ELF executable. It proves that code compiled independently
-// from the kernel can execute at EL0 and return through the SVC ABI.
+// 0.2.8 integration workload:
+// - parent (initial x0=0) spawns a separately scheduled child with SYS_SPAWN;
+// - parent polls SYS_WAIT until the child exits, then reaps it;
+// - child (initial x0=1) exits with status 42.
+// Both execute as independent EL0 scheduler contexts.
 core::arch::global_asm!(r#"
     .section .text._start, "ax"
     .global _start
     .type _start, %function
 _start:
-    // Exercise the mapped EL0 stack while remaining in user mode.
     sub sp, sp, #16
     str xzr, [sp]
 
-    // Stay in EL0 long enough for the 100 Hz timer to preempt this task.
+    cbnz x0, child_entry
+
+parent_entry:
+    mov x8, #6              // SYS_SPAWN
+    mov x0, #0              // embedded ELF selector (reserved)
+    svc #0
+    cmp x0, #0
+    b.le parent_fail
+    str x0, [sp]
+
+parent_wait:
+    ldr x0, [sp]
+    mov x8, #7              // SYS_WAIT (non-blocking wait + reap)
+    svc #0
+    cmn x0, #11             // -EAGAIN: child has not exited yet
+    b.eq parent_wait
+    cmp x0, #42
+    b.ne parent_fail
+    mov x0, #42
+    b exit_process
+
+parent_fail:
+    mov x0, #43
+    b exit_process
+
+child_entry:
+    // Remain in EL0 long enough for the timer to preempt this process.
     mov x9, xzr
     mov x10, #0x1000000
 1:
     add x9, x9, #1
     cmp x9, x10
     b.lo 1b
+    mov x0, #42
 
-    ldr x11, [sp]
-    add sp, sp, #16
-    cbz x11, 2f
-    mov x0, #43          // fail if the EL0 stack value was not preserved
-    b 3f
-2:
-    mov x0, #42          // expected successful exit status
-3:
-    mov x8, #1           // SYS_EXIT
+exit_process:
+    mov x8, #1              // SYS_EXIT
     svc #0
 2:  wfe
     b 2b
