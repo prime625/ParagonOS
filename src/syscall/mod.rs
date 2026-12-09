@@ -1,4 +1,4 @@
-//! AArch64 EL0 system-call boundary for ParagonOS 0.3.0.
+//! AArch64 EL0 system-call boundary for ParagonOS 0.3.1.
 //! SYS_WAIT now blocks atomically until a child exits.
 //!
 //! ABI: x8 = syscall number, x0 = argument/result, SVC #0.
@@ -31,8 +31,12 @@ static SPAWNED_CHILD_BLOCKED: AtomicBool = AtomicBool::new(false);
 static SPAWNED_CHILD_STATUS: core::sync::atomic::AtomicI64 = core::sync::atomic::AtomicI64::new(i64::MIN);
 static USER_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/user_program.elf"));
 static INIT_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/init.elf"));
+static SERVICE_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/service.elf"));
 static INIT_PROCESS_PID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 static INIT_PROCESS_EXITED: AtomicBool = AtomicBool::new(false);
+static SERVICE_PROCESS_PID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+static SERVICE_PROCESS_REAPED: AtomicBool = AtomicBool::new(false);
+static SERVICE_PROCESS_STATUS: core::sync::atomic::AtomicI64 = core::sync::atomic::AtomicI64::new(i64::MIN);
 
 #[repr(align(16))]
 struct UserStack([u8; 4096]);
@@ -180,19 +184,80 @@ pub fn init_process_completed() -> bool {
 /// The current milestone uses a built-in image selector; copying arbitrary
 /// user-provided ELF buffers is intentionally deferred until user-memory copy
 /// validation is available.
-fn spawn_embedded_user(parent: crate::process::ProcessId) -> Result<crate::process::ProcessId, i64> {
+fn spawn_embedded_image(
+    parent: crate::process::ProcessId,
+    image: &[u8],
+    initial_arg: u64,
+) -> Result<crate::process::ProcessId, i64> {
     let root = unsafe { crate::memory::create_process_address_space() }
         .ok_or(-12i64)?; // ENOMEM / bounded address-space pool exhausted
-    match stage_scheduled_user_process_with_parent(root, Some(parent)) {
-        Ok(pid) => {
-            SPAWNED_CHILD_PID.store(pid.0, Ordering::Release);
-            Ok(pid)
-        },
+    let loaded = match crate::process::elf::load(root, image) {
+        Ok(loaded) => loaded,
         Err(_) => {
             let _ = unsafe { crate::memory::release_process_address_space(root) };
-            Err(-8i64) // ENOEXEC / staging failed
+            return Err(-8i64); // ENOEXEC
+        }
+    };
+    let stack_frame = match crate::memory::allocate_frame() {
+        Some(frame) => frame,
+        None => {
+            let _ = unsafe { crate::memory::release_process_address_space(root) };
+            return Err(-12i64);
+        }
+    };
+    unsafe {
+        for offset in 0..crate::memory::FRAME_SIZE {
+            core::ptr::write_volatile((stack_frame as *mut u8).add(offset), 0);
+        }
+        if !crate::memory::map_process_user_page(root, USER_STACK_VA, stack_frame) {
+            let _ = crate::memory::free_frame(stack_frame);
+            let _ = crate::memory::release_process_address_space(root);
+            return Err(-12i64);
         }
     }
+    let pid = match crate::process::create(root, Some(parent)) {
+        Ok(pid) => pid,
+        Err(_) => {
+            let _ = unsafe { crate::memory::release_process_address_space(root) };
+            return Err(-11i64); // EAGAIN / process table full
+        }
+    };
+    if crate::process::mark_ready(pid).is_err()
+        || crate::scheduler::create_user_task_with_arg(
+            loaded.entry, USER_STACK_VA + crate::memory::FRAME_SIZE, pid, root, initial_arg
+        ).is_none()
+    {
+        let _ = crate::process::abort_create(pid);
+        let _ = crate::process::reap(pid);
+        let _ = unsafe { crate::memory::release_process_address_space(root) };
+        return Err(-11i64);
+    }
+    Ok(pid)
+}
+
+fn spawn_embedded_user(parent: crate::process::ProcessId) -> Result<crate::process::ProcessId, i64> {
+    // The regression image uses x0=1 to enter its child path rather than
+    // recursively attempting another spawn.
+    let pid = spawn_embedded_image(parent, USER_ELF, 1)?;
+    SPAWNED_CHILD_PID.store(pid.0, Ordering::Release);
+    Ok(pid)
+}
+
+fn spawn_embedded_service(parent: crate::process::ProcessId) -> Result<crate::process::ProcessId, i64> {
+    let pid = spawn_embedded_image(parent, SERVICE_ELF, 0)?;
+    SERVICE_PROCESS_PID.store(pid.0, Ordering::Release);
+    SERVICE_PROCESS_REAPED.store(false, Ordering::Release);
+    SERVICE_PROCESS_STATUS.store(i64::MIN, Ordering::Release);
+    Ok(pid)
+}
+
+/// Service lifecycle results used by the kernel's boot regression gate.
+pub fn service_process_reaped() -> bool {
+    SERVICE_PROCESS_REAPED.load(Ordering::Acquire)
+}
+
+pub fn service_process_status() -> i64 {
+    SERVICE_PROCESS_STATUS.load(Ordering::Acquire)
 }
 
 /// Blocking wait-and-reap. The condition check and BLOCKED transition are
@@ -233,6 +298,10 @@ fn wait_reap_child(parent: crate::process::ProcessId, child_raw: u64) -> u64 {
     if SPAWNED_CHILD_PID.load(Ordering::Acquire) == child.0 {
         SPAWNED_CHILD_STATUS.store(status as i64, Ordering::Release);
         SPAWNED_CHILD_REAPED.store(true, Ordering::Release);
+    }
+    if SERVICE_PROCESS_PID.load(Ordering::Acquire) == child.0 {
+        SERVICE_PROCESS_STATUS.store(status as i64, Ordering::Release);
+        SERVICE_PROCESS_REAPED.store(true, Ordering::Release);
     }
     status as i64 as u64
 }
@@ -275,10 +344,16 @@ fn dispatch_process_call(pid: crate::process::ProcessId, number: u64, arg0: u64)
         },
         SYS_WAIT => wait_reap_child(pid, arg0),
         SYS_SPAWN => {
-            if arg0 != 0 { return ERR_INVALID as u64; }
-            match spawn_embedded_user(pid) {
-                Ok(child) => child.0 as u64,
-                Err(error) => error as u64,
+            match arg0 {
+                0 => match spawn_embedded_user(pid) {
+                    Ok(child) => child.0 as u64,
+                    Err(error) => error as u64,
+                },
+                1 => match spawn_embedded_service(pid) {
+                    Ok(child) => child.0 as u64,
+                    Err(error) => error as u64,
+                },
+                _ => ERR_INVALID as u64,
             }
         },
         _ => { let _ = ProcessState::Unused; (-(38i64)) as u64 }
@@ -306,7 +381,7 @@ pub fn process_syscall_self_test(root_a: usize, root_b: usize) -> bool {
     let rejects_zero_pid = dispatch_process_call(parent, SYS_WAIT_STATUS, 0) == ERR_INVALID as u64;
     let rejects_wide_pid = dispatch_process_call(parent, SYS_WAIT_STATUS, u32::MAX as u64 + 1) == ERR_INVALID as u64;
     let rejects_non_child = dispatch_process_call(child, SYS_WAIT_STATUS, parent.0 as u64) == ERR_NO_PROCESS as u64;
-    let rejects_unknown_image = dispatch_process_call(parent, SYS_SPAWN, 1) == ERR_INVALID as u64;
+    let rejects_unknown_image = dispatch_process_call(parent, SYS_SPAWN, 2) == ERR_INVALID as u64;
     let cleanup = process::reap(child).is_ok();
     let _ = process::exit(parent, 0);
     let parent_cleanup = process::reap(parent).is_ok();

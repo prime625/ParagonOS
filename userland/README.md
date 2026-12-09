@@ -1,10 +1,13 @@
 # ParagonOS userland
 
-The first 0.3.0 userland executable is `paragon-init`, built from
-`user/src/init.rs` as a standalone AArch64 ELF. The existing
-`user_program` binary remains the kernel regression workload. Both images are
-compiled independently and staged into the kernel image by `build.rs`.
+The independently compiled AArch64 EL0 executables are in `user/src/`:
 
-Current init behavior: call `SYS_GETPID`, validate that a process identity is
-available, then terminate with `SYS_EXIT`. It is a real EL0 process scheduled
-independently from the kernel tasks. It is not yet a service manager or shell.
+- `init.rs`: launches the built-in service image, waits for it, and exits with
+  success/failure status.
+- `service.rs`: validates its process identity and parent relationship, then
+  exits.
+- `main.rs`: retained scheduler/process regression workload.
+
+The current image catalog is embedded into the kernel at build time. There is
+not yet a filesystem-backed executable store, persistent service manager,
+console input API, or interactive shell.

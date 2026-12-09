@@ -53,7 +53,7 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.3.0\n");
+    uart.write_str("Version: 0.3.1\n");
     uart.write_str("--------------------------------\n");
     uart.write_str("[ OK ] ARM64 entry point reached\n");
     uart.write_str("[ OK ] Stack and BSS initialized\n");
@@ -901,6 +901,8 @@ extern "C" fn scheduler_monitor() -> ! {
             && second_user_passed
             && spawned_child_passed
             && syscall::init_process_completed()
+            && syscall::service_process_reaped()
+            && syscall::service_process_status() == 0
         {
             timer::stop();
             uart.write_str("[ OK ] User process entered EL0 through scheduler\n");
@@ -915,6 +917,10 @@ extern "C" fn scheduler_monitor() -> ! {
             uart.write_str("[ OK ] Parent resumed after child-exit wakeup\\n");
             uart.write_str("[ OK ] Spawned child address-space pages reclaimed\\n");
             uart.write_str("[ OK ] Init process executed in EL0 and exited successfully\n");
+            uart.write_str("[ OK ] Init launched the independently compiled service ELF\n");
+            uart.write_str("[ OK ] Service process received a valid parent PID\n");
+            uart.write_str("[ OK ] SYS_WAIT reaped the service and returned status 0\n");
+            uart.write_str("[ OK ] Userland service launch lifecycle passed\n");
             uart.write_str("[ OK ] Process lifecycle synchronized with scheduler\n");
             uart.write_str("[ OK ] Kernel tasks continued after user process exit\n");
             uart.write_str("[ OK ] Timer IRQ preempted running kernel tasks\n");

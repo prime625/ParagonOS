@@ -235,3 +235,20 @@ Those are follow-on userland milestones, not capabilities claimed by 0.3.0.
 
 User programs live under `user/`. `user/src/main.rs` is the existing process
 regression workload, while `user/src/init.rs` is the first init executable.
+
+
+# ParagonOS 0.3.1 — First userland service launch
+
+Version 0.3.1 extends the initial userland with a small built-in executable
+image catalog and a real init-to-service launch path. CI separately compiles
+`paragon-init` and `paragon-service` as AArch64 EL0 ELF executables. The kernel
+embeds both images at build time; init launches the service through
+`SYS_SPAWN` (image selector 1), waits through blocking `SYS_WAIT`, and reaps
+the child. The service verifies that it has both a non-zero PID and a valid
+parent PID before exiting successfully.
+
+`SYS_SPAWN` selector 0 remains the existing process regression image; selector
+1 selects `paragon-service`; unknown selectors are rejected. This is a bounded
+build-time image catalog, not a filesystem-backed package manager. The service
+currently exits after its startup checks; persistent services, restart policy,
+console I/O, and an interactive shell remain future milestones.
