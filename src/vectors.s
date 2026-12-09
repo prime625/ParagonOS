@@ -53,11 +53,11 @@ exception_vectors:
 
 .size exception_vectors, . - exception_vectors
 
-/* Context layout: x0..x30 at 0..240, ELR at 248, SPSR at 256, pad at 264. */
+/* Context layout: x0..x30 at 0..240, ELR at 248, SPSR at 256, SP_EL0 at 264, padding at 272..280. */
 .global irq_entry
 .type irq_entry, %function
 irq_entry:
-    sub sp, sp, #272
+    sub sp, sp, #288
     stp x0,  x1,  [sp, #0]
     stp x2,  x3,  [sp, #16]
     stp x4,  x5,  [sp, #32]
@@ -78,7 +78,9 @@ irq_entry:
     str x9, [sp, #248]
     mrs x9, SPSR_EL1
     str x9, [sp, #256]
-    str xzr, [sp, #264]
+    mrs x9, SP_EL0
+    str x9, [sp, #264]
+    stp xzr, xzr, [sp, #272]
 
     mov x0, sp
     bl irq_handler
@@ -89,6 +91,8 @@ irq_entry:
     msr ELR_EL1, x9
     ldr x9, [sp, #256]
     msr SPSR_EL1, x9
+    ldr x9, [sp, #264]
+    msr SP_EL0, x9
 
     ldp x0,  x1,  [sp, #0]
     ldp x2,  x3,  [sp, #16]
@@ -106,7 +110,7 @@ irq_entry:
     ldp x26, x27, [sp, #208]
     ldp x28, x29, [sp, #224]
     ldr x30, [sp, #240]
-    add sp, sp, #272
+    add sp, sp, #288
     eret
 .size irq_entry, . - irq_entry
 
@@ -119,6 +123,8 @@ start_task_context:
     msr ELR_EL1, x9
     ldr x9, [sp, #256]
     msr SPSR_EL1, x9
+    ldr x9, [sp, #264]
+    msr SP_EL0, x9
 
     ldp x0,  x1,  [sp, #0]
     ldp x2,  x3,  [sp, #16]
@@ -136,7 +142,7 @@ start_task_context:
     ldp x26, x27, [sp, #208]
     ldp x28, x29, [sp, #224]
     ldr x30, [sp, #240]
-    add sp, sp, #272
+    add sp, sp, #288
     /* eret restores the task's SPSR_EL1, which enables IRQ for EL1h. */
     eret
 .size start_task_context, . - start_task_context
@@ -146,7 +152,7 @@ start_task_context:
 .global sync_entry
 .type sync_entry, %function
 sync_entry:
-    sub sp, sp, #272
+    sub sp, sp, #288
     stp x0,  x1,  [sp, #0]
     stp x2,  x3,  [sp, #16]
     stp x4,  x5,  [sp, #32]
@@ -167,7 +173,9 @@ sync_entry:
     str x9, [sp, #248]
     mrs x9, SPSR_EL1
     str x9, [sp, #256]
-    str xzr, [sp, #264]
+    mrs x9, SP_EL0
+    str x9, [sp, #264]
+    stp xzr, xzr, [sp, #272]
     mov x0, sp
     bl sync_handler
     mov sp, x0
@@ -175,6 +183,8 @@ sync_entry:
     msr ELR_EL1, x9
     ldr x9, [sp, #256]
     msr SPSR_EL1, x9
+    ldr x9, [sp, #264]
+    msr SP_EL0, x9
     ldp x0,  x1,  [sp, #0]
     ldp x2,  x3,  [sp, #16]
     ldp x4,  x5,  [sp, #32]
@@ -191,7 +201,7 @@ sync_entry:
     ldp x26, x27, [sp, #208]
     ldp x28, x29, [sp, #224]
     ldr x30, [sp, #240]
-    add sp, sp, #272
+    add sp, sp, #288
     eret
 .size sync_entry, . - sync_entry
 
