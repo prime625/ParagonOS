@@ -60,6 +60,13 @@ static mut PROCESS_B_TABLES: AddressSpaceTables = AddressSpaceTables {
     l2_ram: PageTable([0; ENTRIES]),
     user_l3: PageTable([0; ENTRIES]),
 };
+static mut PROCESS_C_TABLES: AddressSpaceTables = AddressSpaceTables {
+    l1: PageTable([0; ENTRIES]),
+    l2_low: PageTable([0; ENTRIES]),
+    l2_ram: PageTable([0; ENTRIES]),
+    user_l3: PageTable([0; ENTRIES]),
+};
+static mut PROCESS_C_INITIALIZED: bool = false;
 
 pub const PROTECTION_USER_VA: usize = 0x5FE0_0000;
 pub const PROTECTION_KERNEL_VA: usize = 0x5FE0_1000;
@@ -311,16 +318,19 @@ fn process_user_data_page_descriptor(address: usize) -> u64 {
 unsafe fn process_tables_for_root(root: usize) -> Option<*mut AddressSpaceTables> {
     let a = addr_of_mut!(PROCESS_A_TABLES);
     let b = addr_of_mut!(PROCESS_B_TABLES);
+    let c = addr_of_mut!(PROCESS_C_TABLES);
     if addr_of_mut!((*a).l1.0) as usize == root {
         Some(a)
     } else if addr_of_mut!((*b).l1.0) as usize == root {
         Some(b)
+    } else if PROCESS_C_INITIALIZED && addr_of_mut!((*c).l1.0) as usize == root {
+        Some(c)
     } else {
         None
     }
 }
 
-/// Map one private EL0 data page into one of the two bootstrap process spaces.
+/// Map one private EL0 data page into a fixed process address space.
 /// This milestone deliberately supports a bounded 2 MiB user window; a general
 /// virtual-memory area manager and dynamic page-table allocation come later.
 pub unsafe fn map_process_user_page(root: usize, virtual_address: usize, frame: usize) -> bool {
@@ -553,6 +563,21 @@ pub unsafe fn init_process_address_spaces() -> Option<(usize, usize)> {
     } else {
         Some((a, b))
     }
+}
+
+/// Create one additional fixed process address space for the first scheduler-
+/// managed EL0 workload. Its user L3 is private, while supervisor mappings are
+/// cloned from the bootstrap root just like process A and process B.
+pub unsafe fn create_additional_process_address_space() -> Option<usize> {
+    if PROCESS_C_INITIALIZED { return None; }
+    let root = clone_bootstrap_tables(addr_of_mut!(PROCESS_C_TABLES));
+    let a = addr_of_mut!(PROCESS_A_TABLES.l1.0) as usize;
+    let b = addr_of_mut!(PROCESS_B_TABLES.l1.0) as usize;
+    if root == 0 || root == a || root == b || root % FRAME_SIZE != 0 {
+        return None;
+    }
+    PROCESS_C_INITIALIZED = true;
+    Some(root)
 }
 
 /// Switch TTBR0_EL1 to a valid aligned root and invalidate cached translations.
