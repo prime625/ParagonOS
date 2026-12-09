@@ -102,7 +102,7 @@ jobs:
           echo "QEMU observation-window exit status: $qemu_status"
 
           required_markers=(
-            "Version: 0.2.5"
+            "Version: 0.2.6"
             "[ OK ] MMU enabled at EL1"
             "[ OK ] Frame allocation test passed"
             "[ OK ] Frame deallocation test passed"
@@ -179,6 +179,16 @@ jobs:
             "[ OK ] Independent user ELF staged in kernel image"
             "[ OK ] Independently compiled user ELF executed in EL0"
             "[ OK ] User ELF SYS_EXIT returned status 42"
+            "[ OK ] Dedicated EL0 process address space created"
+            "[ OK ] EL0 scheduler context initialized"
+            "[ OK ] User process bound to scheduler"
+            "[ OK ] User process entered EL0 through scheduler"
+            "[ OK ] Timer IRQ preempted EL0 execution"
+            "[ OK ] EL0 register context and SP_EL0 preserved"
+            "[ OK ] User process resumed after preemption"
+            "[ OK ] User process exited through SYS_EXIT with status 42"
+            "[ OK ] Process lifecycle synchronized with scheduler"
+            "[ OK ] Kernel tasks continued after user process exit"
             "PARAGONOS KERNEL INITIALIZED"
             "System is running."
           )
@@ -213,7 +223,7 @@ jobs:
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-0.2.5
+          name: paragonos-0.2.6
           path: build-output/
           if-no-files-found: error
           retention-days: 14
