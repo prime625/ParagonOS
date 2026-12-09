@@ -636,6 +636,77 @@ pub unsafe fn create_process_address_space() -> Option<usize> {
 }
 
 
+/// Release a dynamically allocated process address space (D-H).
+///
+/// Every valid user L3 mapping owns one physical frame. The frames are returned
+/// to the allocator, the leaf table is cleared, and the fixed table slot becomes
+/// available for a future process. Bootstrap roots A-C are intentionally not
+/// releasable through this API.
+pub unsafe fn release_process_address_space(root: usize) -> bool {
+    if root == 0 || root % FRAME_SIZE != 0 || current_address_space_root() == root {
+        return false;
+    }
+    let candidates = [
+        addr_of_mut!(PROCESS_D_TABLES), addr_of_mut!(PROCESS_E_TABLES),
+        addr_of_mut!(PROCESS_F_TABLES), addr_of_mut!(PROCESS_G_TABLES),
+        addr_of_mut!(PROCESS_H_TABLES),
+    ];
+    for index in 0..candidates.len() {
+        let tables = candidates[index];
+        if PROCESS_DYNAMIC_INITIALIZED[index]
+            && addr_of_mut!((*tables).l1.0) as usize == root
+        {
+            let l3 = addr_of_mut!((*tables).user_l3.0) as *mut u64;
+            let mut all_freed = true;
+            for page in 0..ENTRIES {
+                let descriptor = core::ptr::read_volatile(l3.add(page));
+                if descriptor & 0b11 == 0b11 {
+                    let frame = (descriptor & 0x0000_FFFF_FFFF_F000) as usize;
+                    if free_frame(frame).is_err() {
+                        all_freed = false;
+                    } else {
+                        write_volatile(l3.add(page), 0);
+                    }
+                }
+            }
+            if !all_freed {
+                return false;
+            }
+            PROCESS_DYNAMIC_INITIALIZED[index] = false;
+            core::arch::asm!("dsb ishst", "tlbi vmalle1", "dsb ish", "isb", options(nostack, preserves_flags));
+            return true;
+        }
+    }
+    false
+}
+
+/// Exercise dynamic address-space allocation, owned-page reclamation and reuse.
+pub unsafe fn dynamic_address_space_reclaim_self_test() -> bool {
+    let before = free_frame_count();
+    let root = match create_process_address_space() { Some(root) => root, None => return false };
+    let frame = match allocate_frame() { Some(frame) => frame, None => {
+        let _ = release_process_address_space(root);
+        return false;
+    }};
+    if !map_process_user_page(root, PROCESS_USER_VA, frame) {
+        let _ = free_frame(frame);
+        let _ = release_process_address_space(root);
+        return false;
+    }
+    if !release_process_address_space(root) || free_frame_count() != before {
+        return false;
+    }
+    let reused = create_process_address_space();
+    match reused {
+        Some(next) => {
+            let ok = next == root;
+            let released = release_process_address_space(next);
+            ok && released
+        }
+        None => false,
+    }
+}
+
 /// Switch TTBR0_EL1 to a valid aligned root and invalidate cached translations.
 pub unsafe fn switch_address_space(root: usize) -> bool {
     if root == 0 || root % FRAME_SIZE != 0 {
