@@ -131,32 +131,33 @@ program's `SYS_EXIT` status through the SVC exception path. This is a controlled
 single-shot EL0 execution test; preemptive EL0 context switching is not yet claimed.
 
 
-# ParagonOS 0.2.8 — Dynamic EL0 Spawn, Wait, and Reclamation
+# ParagonOS 0.2.9 — Blocking Wait and Process Hardening
 
-This milestone extends the bounded single-core process foundation with a
-runtime process lifecycle path:
+This milestone hardens the bounded, single-core EL0 process lifecycle:
 
 - `SYS_SPAWN` (x8 = 6) creates a child from the kernel-embedded AArch64 ELF.
-  The image is independently loaded into a newly allocated fixed-pool
-  address space, receives a private user stack, a generation-tagged PID, and
-  a scheduler context.
-- `SYS_WAIT` (x8 = 7) is a non-blocking wait-and-reap operation. It returns
-  `-EAGAIN` while the child is still active; after exit it returns the child's
-  status and reclaims the child's address-space frames and process record.
-- Exited scheduler slots can be reused after the task has switched off its
-  kernel stack.
-- Dynamic address-space roots D-H can be released and returned to the bounded
-  pool. Every valid user L3 mapping is returned to the physical frame allocator.
-- The independently compiled user ELF exercises parent spawn, child execution,
-  repeated wait polling, child status retrieval, and reaping in QEMU.
+  The image is loaded into a newly allocated fixed-pool address space, receives
+  a private user stack, a generation-tagged PID, and a scheduler context.
+- `SYS_WAIT` (x8 = 7) now blocks the calling parent when its child is still
+  running. The condition check and transition to `BLOCKED` are performed with
+  local IRQs masked, preventing a lost child-exit wakeup. Child exit wakes the
+  parent, which then receives the exit status and reclaims the child's frames
+  and process record. If the child has already exited, wait returns immediately.
+- The integration ELF now uses one blocking wait instead of polling `-EAGAIN`.
+- Wait arguments are checked for zero and out-of-range PIDs; only the actual
+  parent may wait for or query a child. Unsupported spawn image selectors are
+  rejected with `-EINVAL`.
+- The CI boot test requires markers proving the parent really blocked, was
+  awakened by child exit, received status 42, and reclaimed the child address
+  space. It also checks PID/parent/selector validation.
+- Existing bounded address-space and scheduler-slot reuse behavior is retained.
 
 ## Scope limits
 
-This is not yet a general `fork()` implementation or arbitrary executable
-loader syscall. `SYS_SPAWN` currently selects the single ELF embedded at kernel
-build time; it does not accept an untrusted user pointer. `SYS_WAIT` polls and
-returns `-EAGAIN` instead of blocking the parent. The address-space pool and
-scheduler stacks remain fixed-capacity, the kernel remains single-core, and
-there is no general-purpose virtual-memory area manager, SMP-safe allocator,
-or robust process-group/parent-death policy. The syscall path must not be
-treated as a production security boundary.
+This is not a general `fork()` implementation or an arbitrary executable
+loader syscall. `SYS_SPAWN` still selects the single ELF embedded at kernel
+build time; it does not accept an untrusted user pointer or select from a
+multi-image registry. Address spaces and scheduler stacks remain fixed-capacity,
+the kernel remains single-core, and there is no general-purpose virtual-memory
+area manager, SMP-safe allocator, or robust process-group/parent-death policy.
+The syscall path is still a development ABI, not a production security boundary.
