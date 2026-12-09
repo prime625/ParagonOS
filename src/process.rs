@@ -186,6 +186,30 @@ fn transition(id: ProcessId, expected: ProcessState, next: ProcessState) -> Resu
     result
 }
 
+/// Abort a process that has not started running (Created or Ready).
+/// Used to roll back a partially completed spawn transaction.
+pub fn abort_create(id: ProcessId) -> Result<(), ProcessError> {
+    let daif = disable_irq();
+    let result = unsafe {
+        match find_slot(id) {
+            None => Err(ProcessError::InvalidId),
+            Some(slot) => {
+                let records = addr_of_mut!(PROCESSES) as *mut ProcessRecord;
+                let record = &mut *records.add(slot);
+                if record.state != ProcessState::Created && record.state != ProcessState::Ready {
+                    Err(ProcessError::InvalidTransition)
+                } else {
+                    record.exit_code = -1;
+                    record.state = ProcessState::Exited;
+                    Ok(())
+                }
+            }
+        }
+    };
+    restore_daif(daif);
+    result
+}
+
 pub fn exit(id: ProcessId, code: i32) -> Result<(), ProcessError> {
     let daif = disable_irq();
     let result = unsafe {
