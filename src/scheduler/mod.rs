@@ -261,7 +261,7 @@ pub fn on_timer_tick(context: *mut InterruptContext) -> *mut InterruptContext {
             let state_ok = crate::process::set_scheduled_state(pid, crate::process::ProcessState::Running);
             if trace {
                 uart.write_str("[CTXDBG] process state update done ok=");
-                uart.write_dec(if state_ok.is_ok() { 1 } else { 0 }); uart.write_str("\n");
+                uart.write_dec(state_ok as usize); uart.write_str("\n");
                 uart.write_str("[CTXDBG] address-space switch begin\n");
             }
             let switch_ok = crate::memory::switch_address_space(selected_root);
