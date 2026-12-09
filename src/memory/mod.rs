@@ -459,6 +459,34 @@ pub unsafe fn process_elf_page_permissions_valid(
         && pxn == 1 && uxn == if executable { 0 } else { 1 }
 }
 
+/// Validate a byte range in a process's private user window before the kernel
+/// dereferences it during a system call. Every covered 4 KiB page must be
+/// present and accessible from EL0. If `write_to_user` is true, pages must
+/// additionally be EL0-writable. The caller must still bound the requested
+/// length to a small syscall-specific maximum.
+pub unsafe fn process_user_range_valid(
+    root: usize, virtual_address: usize, length: usize, write_to_user: bool,
+) -> bool {
+    if length == 0 { return true; }
+    let end = match virtual_address.checked_add(length) { Some(v) => v, None => return false };
+    let window_end = PROCESS_USER_VA + PROCESS_USER_WINDOW_SIZE;
+    if virtual_address < PROCESS_USER_VA || end > window_end || end <= virtual_address {
+        return false;
+    }
+    let tables = match process_tables_for_root(root) { Some(t) => t, None => return false };
+    let l3 = addr_of_mut!((*tables).user_l3.0) as *const u64;
+    let first = (virtual_address - PROCESS_USER_VA) / FRAME_SIZE;
+    let last = (end - 1 - PROCESS_USER_VA) / FRAME_SIZE;
+    for index in first..=last {
+        let descriptor = core::ptr::read_volatile(l3.add(index));
+        if descriptor & 0b11 != 0b11 { return false; }
+        let ap = (descriptor >> 6) & 0b11;
+        // AP=00 denies EL0; AP=01 permits EL0 read/write; AP=11 permits read-only.
+        if ap == 0 || (write_to_user && ap != 0b01) { return false; }
+    }
+    true
+}
+
 /// Verify the private user mapping's physical frame and EL0 data permissions.
 pub unsafe fn process_user_mapping_valid(
     root: usize,

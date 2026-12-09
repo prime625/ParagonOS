@@ -6,10 +6,23 @@ const PL011_UART_BASE: usize = 0x0900_0000;
 const UART_DR: usize = PL011_UART_BASE;
 const UART_FR: usize = PL011_UART_BASE + 0x18;
 const UART_FR_TXFF: u32 = 1 << 5;
+const UART_FR_RXFE: u32 = 1 << 4;
 
 pub struct Uart;
 
 impl Uart {
+    /// Return one received byte without waiting. `None` means the PL011 RX FIFO
+    /// is empty; callers can remain preemptible while polling from EL0.
+    pub fn read_byte_nonblocking(&self) -> Option<u8> {
+        unsafe {
+            if (read_volatile(UART_FR as *const u32) & UART_FR_RXFE) != 0 {
+                None
+            } else {
+                Some((read_volatile(UART_DR as *const u32) & 0xFF) as u8)
+            }
+        }
+    }
+
     pub fn write_byte(&self, byte: u8) {
         unsafe {
             while (read_volatile(UART_FR as *const u32) & UART_FR_TXFF) != 0 {}

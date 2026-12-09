@@ -3,8 +3,8 @@
 
 use core::panic::PanicInfo;
 
-// Minimal init/service-manager bootstrap: launch the built-in service image,
-// wait for it to exit, and propagate failure through init's exit status.
+// Init launches the built-in service, reaps it, then starts the interactive
+// shell. The shell owns the console session and exits through SYS_EXIT.
 core::arch::global_asm!(r#"
     .section .text._start, "ax"
     .global _start
@@ -20,7 +20,19 @@ _start:
     str x0, [sp]
 
     ldr x0, [sp]
-    mov x8, #7              // SYS_WAIT: block and reap service
+    mov x8, #7              // SYS_WAIT: reap service
+    svc #0
+    cbnz x0, init_failed
+
+    mov x8, #6              // SYS_SPAWN
+    mov x0, #2              // image selector: paragon-shell
+    svc #0
+    cmp x0, #0
+    b.le init_failed
+    str x0, [sp]
+
+    ldr x0, [sp]
+    mov x8, #7              // SYS_WAIT: wait for shell exit
     svc #0
     cbnz x0, init_failed
 

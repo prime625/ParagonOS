@@ -252,3 +252,17 @@ parent PID before exiting successfully.
 build-time image catalog, not a filesystem-backed package manager. The service
 currently exits after its startup checks; persistent services, restart policy,
 console I/O, and an interactive shell remain future milestones.
+
+
+## ParagonOS 0.3.2 — Interactive userland shell
+
+Version 0.3.2 adds a separately compiled AArch64 `paragon-shell` ELF. Init
+launches and reaps the built-in service, then starts the shell as a child process.
+The shell runs in EL0 and uses bounded console read/write system calls over the
+QEMU PL011 UART. The kernel validates every user buffer against the calling
+process's private user mappings before copying bytes.
+
+Built-in commands: `help`, `about`, `pid`, `clear`, `services`, and `exit`. The
+GitHub Actions QEMU smoke test feeds a scripted command sequence through the
+serial console and checks the shell's output. This is an early serial shell,
+not yet a VFS-backed command environment or a production terminal subsystem.

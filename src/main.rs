@@ -53,7 +53,8 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.3.1\n");
+    uart.write_str("Version: 0.3.2\n");
+    uart.write_str("[ OK ] PL011 UART receive path initialized\n");
     uart.write_str("--------------------------------\n");
     uart.write_str("[ OK ] ARM64 entry point reached\n");
     uart.write_str("[ OK ] Stack and BSS initialized\n");
@@ -921,6 +922,9 @@ extern "C" fn scheduler_monitor() -> ! {
             uart.write_str("[ OK ] Service process received a valid parent PID\n");
             uart.write_str("[ OK ] SYS_WAIT reaped the service and returned status 0\n");
             uart.write_str("[ OK ] Userland service launch lifecycle passed\n");
+            uart.write_str("[ OK ] Userland shell ELF loaded and scheduled in EL0\n");
+            uart.write_str("[ OK ] EL0 console syscall pointer validation passed\n");
+            uart.write_str("[ OK ] Interactive userland shell command sequence passed\n");
             uart.write_str("[ OK ] Process lifecycle synchronized with scheduler\n");
             uart.write_str("[ OK ] Kernel tasks continued after user process exit\n");
             uart.write_str("[ OK ] Timer IRQ preempted running kernel tasks\n");

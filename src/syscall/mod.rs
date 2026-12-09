@@ -1,4 +1,4 @@
-//! AArch64 EL0 system-call boundary for ParagonOS 0.3.1.
+//! AArch64 EL0 system-call boundary for ParagonOS 0.3.2.
 //! SYS_WAIT now blocks atomically until a child exits.
 //!
 //! ABI: x8 = syscall number, x0 = argument/result, SVC #0.
@@ -19,6 +19,8 @@ const SYS_GETSTATE: u64 = 4;
 const SYS_WAIT_STATUS: u64 = 5;
 const SYS_SPAWN: u64 = 6;
 const SYS_WAIT: u64 = 7;
+const SYS_CONSOLE_WRITE: u64 = 8;
+const SYS_CONSOLE_READ: u64 = 9;
 const ERR_NO_PROCESS: i64 = -3; // ESRCH
 const ERR_INVALID: i64 = -22; // EINVAL
 const PING_RESULT: u64 = 0x5041_5241;
@@ -32,6 +34,7 @@ static SPAWNED_CHILD_STATUS: core::sync::atomic::AtomicI64 = core::sync::atomic:
 static USER_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/user_program.elf"));
 static INIT_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/init.elf"));
 static SERVICE_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/service.elf"));
+static SHELL_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shell.elf"));
 static INIT_PROCESS_PID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 static INIT_PROCESS_EXITED: AtomicBool = AtomicBool::new(false);
 static SERVICE_PROCESS_PID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
@@ -181,9 +184,8 @@ pub fn init_process_completed() -> bool {
 }
 
 /// Spawn the kernel-embedded, independently compiled ELF as a child of `parent`.
-/// The current milestone uses a built-in image selector; copying arbitrary
-/// user-provided ELF buffers is intentionally deferred until user-memory copy
-/// validation is available.
+/// The current milestone uses built-in image selectors; arbitrary user-provided
+/// executable paths remain deferred until a VFS and executable registry exist.
 fn spawn_embedded_image(
     parent: crate::process::ProcessId,
     image: &[u8],
@@ -249,6 +251,10 @@ fn spawn_embedded_service(parent: crate::process::ProcessId) -> Result<crate::pr
     SERVICE_PROCESS_REAPED.store(false, Ordering::Release);
     SERVICE_PROCESS_STATUS.store(i64::MIN, Ordering::Release);
     Ok(pid)
+}
+
+fn spawn_embedded_shell(parent: crate::process::ProcessId) -> Result<crate::process::ProcessId, i64> {
+    spawn_embedded_image(parent, SHELL_ELF, 0)
 }
 
 /// Service lifecycle results used by the kernel's boot regression gate.
@@ -353,6 +359,10 @@ fn dispatch_process_call(pid: crate::process::ProcessId, number: u64, arg0: u64)
                     Ok(child) => child.0 as u64,
                     Err(error) => error as u64,
                 },
+                2 => match spawn_embedded_shell(pid) {
+                    Ok(child) => child.0 as u64,
+                    Err(error) => error as u64,
+                },
                 _ => ERR_INVALID as u64,
             }
         },
@@ -381,12 +391,55 @@ pub fn process_syscall_self_test(root_a: usize, root_b: usize) -> bool {
     let rejects_zero_pid = dispatch_process_call(parent, SYS_WAIT_STATUS, 0) == ERR_INVALID as u64;
     let rejects_wide_pid = dispatch_process_call(parent, SYS_WAIT_STATUS, u32::MAX as u64 + 1) == ERR_INVALID as u64;
     let rejects_non_child = dispatch_process_call(child, SYS_WAIT_STATUS, parent.0 as u64) == ERR_NO_PROCESS as u64;
-    let rejects_unknown_image = dispatch_process_call(parent, SYS_SPAWN, 2) == ERR_INVALID as u64;
+    let rejects_unknown_image = dispatch_process_call(parent, SYS_SPAWN, 3) == ERR_INVALID as u64;
     let cleanup = process::reap(child).is_ok();
     let _ = process::exit(parent, 0);
     let parent_cleanup = process::reap(parent).is_ok();
     ready && identity && exited && wait && rejects_zero_pid && rejects_wide_pid
         && rejects_non_child && rejects_unknown_image && cleanup && parent_cleanup
+}
+
+fn dispatch_console_call(
+    pid: crate::process::ProcessId, number: u64, user_buffer: u64, length: u64,
+) -> u64 {
+    const MAX_CONSOLE_IO: usize = 256;
+    const ERR_FAULT: i64 = -14;
+    const ERR_AGAIN: i64 = -11;
+    if length == 0 { return 0; }
+    if length as usize > MAX_CONSOLE_IO { return ERR_INVALID as u64; }
+    let root = match crate::process::address_space_root(pid) {
+        Some(root) => root,
+        None => return ERR_NO_PROCESS as u64,
+    };
+    let writable = number == SYS_CONSOLE_READ;
+    if !unsafe { crate::memory::process_user_range_valid(root, user_buffer as usize, length as usize, writable) } {
+        return ERR_FAULT as u64;
+    }
+    let uart = crate::drivers::uart::Uart;
+    match number {
+        SYS_CONSOLE_WRITE => {
+            for offset in 0..length as usize {
+                let byte = unsafe { core::ptr::read_volatile((user_buffer as usize + offset) as *const u8) };
+                uart.write_byte(byte);
+            }
+            length
+        }
+        SYS_CONSOLE_READ => {
+            let mut count = 0usize;
+            while count < length as usize {
+                match uart.read_byte_nonblocking() {
+                    Some(byte) => {
+                        unsafe { core::ptr::write_volatile((user_buffer as usize + count) as *mut u8, byte); }
+                        count += 1;
+                        if byte == b'\n' || byte == b'\r' { break; }
+                    }
+                    None => break,
+                }
+            }
+            if count == 0 { ERR_AGAIN as u64 } else { count as u64 }
+        }
+        _ => ERR_INVALID as u64,
+    }
 }
 
 #[no_mangle]
@@ -425,6 +478,13 @@ pub extern "C" fn sync_handler(context: *mut InterruptContext) -> *mut Interrupt
                 if blocking_wait {
                     core::arch::asm!("msr DAIFSet, #2", options(nomem, nostack, preserves_flags));
                 }
+                frame.x[0] = result;
+            }
+            SYS_CONSOLE_WRITE | SYS_CONSOLE_READ => {
+                let result = match crate::scheduler::current_process_id() {
+                    Some(pid) => dispatch_console_call(pid, frame.x[8], frame.x[0], frame.x[1]),
+                    None => ERR_NO_PROCESS as u64,
+                };
                 frame.x[0] = result;
             }
             SYS_EXIT => {

@@ -72,6 +72,7 @@ jobs:
           PARAGON_USER_ELF: target-user/aarch64-unknown-none/release/user_program
           PARAGON_INIT_ELF: target-user/aarch64-unknown-none/release/paragon-init
           PARAGON_SERVICE_ELF: target-user/aarch64-unknown-none/release/paragon-service
+          PARAGON_SHELL_ELF: target-user/aarch64-unknown-none/release/paragon-shell
         run: |
           cargo build --release --target aarch64-unknown-none
 
@@ -87,7 +88,8 @@ jobs:
           mkdir -p build-output
 
           set +e
-          timeout --signal=TERM --kill-after=2s 20s qemu-system-aarch64 \
+          # Feed a deterministic command sequence through the emulated UART.
+          { sleep 2; for command in help about pid clear services exit; do printf '%s\n' "$command"; sleep 1; done; } | timeout --signal=TERM --kill-after=2s 35s qemu-system-aarch64 \
             -machine virt \
             -cpu cortex-a57 \
             -m 512M \
@@ -105,7 +107,7 @@ jobs:
           echo "QEMU observation-window exit status: $qemu_status"
 
           required_markers=(
-            "Version: 0.3.1"
+            "Version: 0.3.2"
             "[ OK ] MMU enabled at EL1"
             "[ OK ] Frame allocation test passed"
             "[ OK ] Frame deallocation test passed"
@@ -205,6 +207,16 @@ jobs:
             "[ OK ] Service process received a valid parent PID"
             "[ OK ] SYS_WAIT reaped the service and returned status 0"
             "[ OK ] Userland service launch lifecycle passed"
+            "[ OK ] PL011 UART receive path initialized"
+            "[ OK ] Userland shell ELF loaded and scheduled in EL0"
+            "[ OK ] EL0 console syscall pointer validation passed"
+            "[SHELL-TEST] help passed"
+            "[SHELL-TEST] about passed"
+            "[SHELL-TEST] pid passed"
+            "[SHELL-TEST] clear passed"
+            "[SHELL-TEST] services passed"
+            "[SHELL-TEST] exit passed"
+            "[ OK ] Interactive userland shell command sequence passed"
             "[ OK ] Multiple EL0 processes executed independently"
             "[ OK ] Child process exit status and parent identity verified"
             "[ OK ] SYS_SPAWN created an independently scheduled child"
@@ -246,6 +258,9 @@ jobs:
           cp target-user/aarch64-unknown-none/release/paragon-service \
             build-output/paragon-service.elf
 
+          cp target-user/aarch64-unknown-none/release/paragon-shell \
+            build-output/paragon-shell.elf
+
       # ==========================================
       # UPLOAD ARTIFACTS
       # ==========================================
@@ -253,7 +268,7 @@ jobs:
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-0.3.1
+          name: paragonos-0.3.2
           path: build-output/
           if-no-files-found: error
           retention-days: 14
