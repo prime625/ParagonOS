@@ -81,6 +81,35 @@ pub fn run_independent_user_program(root: usize) -> Result<i64, crate::elf::ElfE
     Ok(status)
 }
 
+/// Load the independently compiled ELF into a process address space, create a
+/// mapped EL0 stack, and register it as a scheduler-owned user process.
+pub fn stage_scheduled_user_process(
+    root: usize,
+) -> Result<crate::process::ProcessId, crate::elf::ElfError> {
+    let loaded = crate::elf::load(root, USER_ELF)?;
+    let stack_frame = crate::memory::allocate_frame().ok_or(crate::elf::ElfError::OutOfMemory)?;
+    unsafe {
+        for offset in 0..crate::memory::FRAME_SIZE {
+            core::ptr::write_volatile((stack_frame as *mut u8).add(offset), 0);
+        }
+        if !crate::memory::map_process_user_page(root, USER_STACK_VA, stack_frame) {
+            let _ = crate::memory::free_frame(stack_frame);
+            return Err(crate::elf::ElfError::MappingFailed);
+        }
+    }
+    let pid = crate::process::create(root, None)
+        .map_err(|_| crate::elf::ElfError::MappingFailed)?;
+    crate::process::mark_ready(pid)
+        .map_err(|_| crate::elf::ElfError::MappingFailed)?;
+    let stack_top = USER_STACK_VA + crate::memory::FRAME_SIZE;
+    if crate::scheduler::create_user_task(loaded.entry, stack_top, pid, root).is_none() {
+        let _ = crate::process::exit(pid, -1);
+        let _ = crate::process::reap(pid);
+        return Err(crate::elf::ElfError::MappingFailed);
+    }
+    Ok(pid)
+}
+
 /// Process-aware syscall implementation shared by the SVC path and boot tests.
 /// Arguments/results follow the AArch64 ABI: x0 carries the first argument/result.
 fn dispatch_process_call(pid: crate::process::ProcessId, number: u64, arg0: u64) -> u64 {
@@ -159,6 +188,9 @@ pub extern "C" fn sync_handler(context: *mut InterruptContext) -> *mut Interrupt
                 USER_TEST_OK.store(frame.x[0] == 1, Ordering::Release);
                 USER_EXIT_STATUS.store(frame.x[0] as i64, Ordering::Release);
                 USER_ELF_RAN.store(true, Ordering::Release);
+                if crate::scheduler::current_process_id().is_some() {
+                    return crate::scheduler::exit_user_current(context, frame.x[0] as i32);
+                }
                 frame.elr = user_return_trampoline as usize as u64;
                 frame.spsr = 0x3C5; // EL1h with D/A/I/F masked.
             }
