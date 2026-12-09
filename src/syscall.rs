@@ -295,10 +295,22 @@ pub extern "C" fn sync_handler(context: *mut InterruptContext) -> *mut Interrupt
         match frame.x[8] {
             SYS_PING => frame.x[0] = PING_RESULT,
             SYS_GETPID | SYS_GETPPID | SYS_GETSTATE | SYS_WAIT_STATUS | SYS_WAIT | SYS_SPAWN => {
-                frame.x[0] = match crate::scheduler::current_process_id() {
+                // Exception entry masks IRQs at EL1. A blocking SYS_WAIT must
+                // explicitly allow timer IRQ preemption while its SVC handler
+                // sleeps; otherwise block_current_if would wait forever with
+                // IRQs masked. Restore the exception-handler mask before ERET.
+                let blocking_wait = frame.x[8] == SYS_WAIT;
+                if blocking_wait {
+                    core::arch::asm!("msr DAIFClr, #2", options(nomem, nostack, preserves_flags));
+                }
+                let result = match crate::scheduler::current_process_id() {
                     Some(pid) => dispatch_process_call(pid, frame.x[8], frame.x[0]),
                     None => ERR_NO_PROCESS as u64,
                 };
+                if blocking_wait {
+                    core::arch::asm!("msr DAIFSet, #2", options(nomem, nostack, preserves_flags));
+                }
+                frame.x[0] = result;
             }
             SYS_EXIT => {
                 USER_TEST_OK.store(frame.x[0] == 1, Ordering::Release);
