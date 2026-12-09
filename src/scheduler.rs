@@ -120,13 +120,18 @@ unsafe fn build_user_context(
     stack_index: usize,
     entry: usize,
     user_stack_top: usize,
+    initial_arg: u64,
 ) -> *mut InterruptContext {
     let stacks = addr_of_mut!(TASK_STACKS) as *mut TaskStack;
     let stack_start = stacks.add(stack_index) as *mut u8;
     let stack_end = (stack_start.add(STACK_SIZE) as usize) & !0xFusize;
     let context = (stack_end - size_of::<InterruptContext>()) as *mut InterruptContext;
     context.write(InterruptContext {
-        x: [0; 31],
+        x: {
+            let mut registers = [0; 31];
+            registers[0] = initial_arg;
+            registers
+        },
         elr: entry as u64,
         // EL0t, with IRQ unmasked. FIQ/SError/debug remain masked.
         spsr: (1 << 9) | (1 << 8) | (1 << 6),
@@ -394,6 +399,19 @@ pub fn create_user_task(
     process_id: crate::process::ProcessId,
     address_space_root: usize,
 ) -> Option<usize> {
+    create_user_task_with_arg(entry, user_stack_top, process_id, address_space_root, 0)
+}
+
+/// Add a schedulable EL0 process. This is safe both before scheduler start and
+/// from an EL0 SVC handler while the single-core scheduler is active: local IRQs
+/// are masked while a task slot and its reserved kernel stack are initialized.
+pub fn create_user_task_with_arg(
+    entry: usize,
+    user_stack_top: usize,
+    process_id: crate::process::ProcessId,
+    address_space_root: usize,
+    initial_arg: u64,
+) -> Option<usize> {
     if entry == 0 || user_stack_top == 0 || address_space_root == 0
         || address_space_root % crate::memory::FRAME_SIZE != 0
         || crate::process::state(process_id) != Some(crate::process::ProcessState::Ready)
@@ -401,21 +419,40 @@ pub fn create_user_task(
     { return None; }
     let daif = disable_irq();
     let created = unsafe {
-        if !INITIALIZED || ACTIVE { None } else {
+        if !INITIALIZED {
+            None
+        } else {
             let tasks = addr_of_mut!(TASKS) as *mut TaskControlBlock;
             let mut slot = None;
+            let mut reused_exited = false;
+            // Exited task contexts are no longer current after SYS_EXIT has
+            // selected another task, so their reserved stacks can be reused.
             for index in 0..MAX_TASKS {
-                if (*tasks.add(index)).state == TaskState::Unused {
+                if (*tasks.add(index)).state == TaskState::Exited {
                     slot = Some(index);
+                    reused_exited = true;
                     break;
                 }
             }
+            if slot.is_none() {
+                for index in 0..MAX_TASKS {
+                    if (*tasks.add(index)).state == TaskState::Unused {
+                        slot = Some(index);
+                        break;
+                    }
+                }
+            }
             if let Some(index) = slot {
-                (*tasks.add(index)).context = build_user_context(index, entry, user_stack_top);
+                crate::ipc::reset_task_slot(index);
+                crate::object::reset_task_slot(index);
+                (*tasks.add(index)).context = build_user_context(index, entry, user_stack_top, initial_arg);
                 (*tasks.add(index)).state = TaskState::Ready;
                 (*tasks.add(index)).process_id = process_id.0;
                 (*tasks.add(index)).address_space_root = address_space_root;
                 TASK_TICKS[index].store(0, Ordering::Release);
+                if reused_exited {
+                    REUSED_TASK_SLOTS.fetch_add(1, Ordering::AcqRel);
+                }
             }
             slot
         }
