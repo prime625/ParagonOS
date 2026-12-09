@@ -6,7 +6,7 @@
 
 use core::mem::size_of;
 use core::ptr::{addr_of_mut, null_mut};
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 /// Number of externally visible kernel tasks supplied to `init`.
 pub const INITIAL_TASK_COUNT: usize = 3;
@@ -63,6 +63,8 @@ static mut CURRENT_TASK: usize = 0;
 static mut INITIALIZED: bool = false;
 static mut ACTIVE: bool = false;
 static SWITCH_COUNT: AtomicU64 = AtomicU64::new(0);
+// Temporary 0.3.2 bring-up tracing: only the first eight scheduler IRQs.
+static TIMER_TRACE_COUNT: AtomicUsize = AtomicUsize::new(0);
 static REUSED_TASK_SLOTS: AtomicU64 = AtomicU64::new(0);
 static EL0_PREEMPTIONS: AtomicU64 = AtomicU64::new(0);
 static TASK_TICKS: [AtomicU64; MAX_TASKS] =
@@ -167,6 +169,7 @@ pub fn init(entries: [TaskEntry; INITIAL_TASK_COUNT]) -> bool {
         CURRENT_TASK = 0;
         ACTIVE = false;
         SWITCH_COUNT.store(0, Ordering::Release);
+        TIMER_TRACE_COUNT.store(0, Ordering::Release);
         REUSED_TASK_SLOTS.store(0, Ordering::Release);
         EL0_PREEMPTIONS.store(0, Ordering::Release);
         for ticks in TASK_TICKS.iter() { ticks.store(0, Ordering::Release); }
@@ -201,8 +204,18 @@ pub fn on_timer_tick(context: *mut InterruptContext) -> *mut InterruptContext {
     if context.is_null() { return context; }
     unsafe {
         if !ACTIVE { return context; }
+        let trace_id = TIMER_TRACE_COUNT.fetch_add(1, Ordering::Relaxed);
+        let trace = trace_id < 8;
+        let uart = crate::drivers::uart::Uart;
         let tasks = addr_of_mut!(TASKS) as *mut TaskControlBlock;
         let current = CURRENT_TASK;
+        if trace {
+            uart.write_str("[CTXDBG] enter current="); uart.write_dec(current);
+            uart.write_str(" context="); uart.write_hex(context as usize as u64);
+            uart.write_str(" spsr="); uart.write_hex((*context).spsr);
+            uart.write_str(" ttbr0="); uart.write_hex(crate::memory::current_address_space_root() as u64);
+            uart.write_str("\n");
+        }
         (*tasks.add(current)).context = context;
         if ((*context).spsr & 0xF) == 0 {
             EL0_PREEMPTIONS.fetch_add(1, Ordering::AcqRel);
@@ -233,19 +246,60 @@ pub fn on_timer_tick(context: *mut InterruptContext) -> *mut InterruptContext {
         }
         CURRENT_TASK = selected;
         (*tasks.add(selected)).state = TaskState::Running;
-        if (*tasks.add(selected)).process_id != 0 {
-            let pid = crate::process::ProcessId((*tasks.add(selected)).process_id);
-            let _ = crate::process::set_scheduled_state(pid, crate::process::ProcessState::Running);
-            let _ = crate::memory::switch_address_space((*tasks.add(selected)).address_space_root);
+        let selected_pid = (*tasks.add(selected)).process_id;
+        let selected_root = (*tasks.add(selected)).address_space_root;
+        if trace {
+            uart.write_str("[CTXDBG] selected task="); uart.write_dec(selected);
+            uart.write_str(" state=RUNNING pid="); uart.write_dec(selected_pid as usize);
+            uart.write_str(" task_context="); uart.write_hex((*tasks.add(selected)).context as usize as u64);
+            uart.write_str(" target_root="); uart.write_hex(selected_root as u64);
+            uart.write_str("\n");
+        }
+        if selected_pid != 0 {
+            let pid = crate::process::ProcessId(selected_pid);
+            if trace { uart.write_str("[CTXDBG] process state update begin\n"); }
+            let state_ok = crate::process::set_scheduled_state(pid, crate::process::ProcessState::Running);
+            if trace {
+                uart.write_str("[CTXDBG] process state update done ok=");
+                uart.write_dec(state_ok as usize); uart.write_str("\n");
+                uart.write_str("[CTXDBG] address-space switch begin\n");
+            }
+            let switch_ok = crate::memory::switch_address_space(selected_root);
+            if trace {
+                uart.write_str("[CTXDBG] address-space switch done ok=");
+                uart.write_dec(switch_ok as usize);
+                uart.write_str(" ttbr0=");
+                uart.write_hex(crate::memory::current_address_space_root() as u64);
+                uart.write_str("\n");
+            }
         } else {
             let kernel_root = crate::memory::current_address_space_root();
-            let bootstrap_root = unsafe { crate::memory::bootstrap_address_space_root() };
+            let bootstrap_root = crate::memory::bootstrap_address_space_root();
+            if trace {
+                uart.write_str("[CTXDBG] kernel target current_root="); uart.write_hex(kernel_root as u64);
+                uart.write_str(" bootstrap_root="); uart.write_hex(bootstrap_root as u64);
+                uart.write_str("\n");
+            }
             if kernel_root != bootstrap_root {
-                let _ = crate::memory::switch_address_space(bootstrap_root);
+                if trace { uart.write_str("[CTXDBG] kernel address-space restore begin\n"); }
+                let switch_ok = crate::memory::switch_address_space(bootstrap_root);
+                if trace {
+                    uart.write_str("[CTXDBG] kernel address-space restore done ok=");
+                    uart.write_dec(switch_ok as usize);
+                    uart.write_str(" ttbr0=");
+                    uart.write_hex(crate::memory::current_address_space_root() as u64);
+                    uart.write_str("\n");
+                }
             }
         }
         SWITCH_COUNT.fetch_add(1, Ordering::AcqRel);
-        (*tasks.add(selected)).context
+        let next_context = (*tasks.add(selected)).context;
+        if trace {
+            uart.write_str("[CTXDBG] returning task="); uart.write_dec(selected);
+            uart.write_str(" context="); uart.write_hex(next_context as usize as u64);
+            uart.write_str("\n");
+        }
+        next_context
     }
 }
 

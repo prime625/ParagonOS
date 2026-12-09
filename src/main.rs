@@ -987,7 +987,13 @@ pub extern "C" fn irq_handler(
         if irq_no < 8 {
             Uart.write_str("[SYNCDBG] Timer IRQ observed\n");
         }
-        scheduler::on_timer_tick(context)
+        let next_context = scheduler::on_timer_tick(context);
+        if irq_no < 8 {
+            Uart.write_str("[CTXDBG] irq_handler returned context=");
+            Uart.write_hex(next_context as usize as u64);
+            Uart.write_str("\n");
+        }
+        next_context
     } else {
         context
     }
