@@ -18,6 +18,10 @@ const SYS_WAIT_STATUS: u64 = 5;
 const ERR_NO_PROCESS: i64 = -3; // ESRCH
 const ERR_INVALID: i64 = -22; // EINVAL
 const PING_RESULT: u64 = 0x5041_5241;
+const USER_STACK_VA: usize = crate::memory::PROCESS_USER_VA + crate::memory::PROCESS_USER_WINDOW_SIZE - crate::memory::FRAME_SIZE;
+static USER_EXIT_STATUS: core::sync::atomic::AtomicI64 = core::sync::atomic::AtomicI64::new(i64::MIN);
+static USER_ELF_RAN: AtomicBool = AtomicBool::new(false);
+static USER_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/user_program.elf"));
 
 #[repr(align(16))]
 struct UserStack([u8; 4096]);
@@ -44,6 +48,37 @@ pub fn run_user_test() -> bool {
     };
     unsafe { enter_user_mode(user_test_entry as usize, stack_top); }
     USER_TEST_OK.load(Ordering::Acquire)
+}
+
+
+/// Load and execute the independently compiled user ELF in EL0. This is a
+/// single-shot bootstrap path; it intentionally does not claim EL0 preemption.
+pub fn run_independent_user_program(root: usize) -> Result<i64, crate::elf::ElfError> {
+    USER_EXIT_STATUS.store(i64::MIN, Ordering::Release);
+    USER_ELF_RAN.store(false, Ordering::Release);
+    let loaded = crate::elf::load(root, USER_ELF)?;
+    let stack_frame = crate::memory::allocate_frame().ok_or(crate::elf::ElfError::OutOfMemory)?;
+    unsafe {
+        for offset in 0..crate::memory::FRAME_SIZE {
+            core::ptr::write_volatile((stack_frame as *mut u8).add(offset), 0);
+        }
+        if !crate::memory::map_process_user_page(root, USER_STACK_VA, stack_frame) {
+            let _ = crate::memory::free_frame(stack_frame);
+            return Err(crate::elf::ElfError::MappingFailed);
+        }
+    }
+    let previous_root = crate::memory::current_address_space_root();
+    if !unsafe { crate::memory::switch_address_space(root) } {
+        return Err(crate::elf::ElfError::MappingFailed);
+    }
+    let stack_top = USER_STACK_VA + crate::memory::FRAME_SIZE;
+    unsafe { enter_user_mode(loaded.entry, stack_top); }
+    unsafe { let _ = crate::memory::switch_address_space(previous_root); }
+    let status = USER_EXIT_STATUS.load(Ordering::Acquire);
+    if !USER_ELF_RAN.load(Ordering::Acquire) || status == i64::MIN {
+        return Err(crate::elf::ElfError::InvalidEntry);
+    }
+    Ok(status)
 }
 
 /// Process-aware syscall implementation shared by the SVC path and boot tests.
@@ -122,6 +157,8 @@ pub extern "C" fn sync_handler(context: *mut InterruptContext) -> *mut Interrupt
             }
             SYS_EXIT => {
                 USER_TEST_OK.store(frame.x[0] == 1, Ordering::Release);
+                USER_EXIT_STATUS.store(frame.x[0] as i64, Ordering::Release);
+                USER_ELF_RAN.store(true, Ordering::Release);
                 frame.elr = user_return_trampoline as usize as u64;
                 frame.spsr = 0x3C5; // EL1h with D/A/I/F masked.
             }
