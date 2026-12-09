@@ -3,9 +3,9 @@
 
 use core::panic::PanicInfo;
 
-// 0.2.8 integration workload:
+// 0.2.9 integration workload:
 // - parent (initial x0=0) spawns a separately scheduled child with SYS_SPAWN;
-// - parent polls SYS_WAIT until the child exits, then reaps it;
+// - parent blocks in SYS_WAIT until the child exits, then reaps it;
 // - child (initial x0=1) exits with status 42.
 // Both execute as independent EL0 scheduler contexts.
 core::arch::global_asm!(r#"
@@ -28,10 +28,8 @@ parent_entry:
 
 parent_wait:
     ldr x0, [sp]
-    mov x8, #7              // SYS_WAIT (non-blocking wait + reap)
+    mov x8, #7              // SYS_WAIT (blocking wait + reap)
     svc #0
-    cmn x0, #11             // -EAGAIN: child has not exited yet
-    b.eq parent_wait
     cmp x0, #42
     b.ne parent_fail
     mov x0, #42
