@@ -86,6 +86,16 @@ pub fn run_independent_user_program(root: usize) -> Result<i64, crate::elf::ElfE
 pub fn stage_scheduled_user_process(
     root: usize,
 ) -> Result<crate::process::ProcessId, crate::elf::ElfError> {
+    stage_scheduled_user_process_with_parent(root, None)
+}
+
+/// Stage another independently address-spaced EL0 instance, optionally linked
+/// to a parent process. Each invocation loads the ELF into a distinct root,
+/// allocates a private user stack, creates a PID, and reserves a scheduler slot.
+pub fn stage_scheduled_user_process_with_parent(
+    root: usize,
+    parent: Option<crate::process::ProcessId>,
+) -> Result<crate::process::ProcessId, crate::elf::ElfError> {
     let loaded = crate::elf::load(root, USER_ELF)?;
     let stack_frame = crate::memory::allocate_frame().ok_or(crate::elf::ElfError::OutOfMemory)?;
     unsafe {
@@ -97,7 +107,7 @@ pub fn stage_scheduled_user_process(
             return Err(crate::elf::ElfError::MappingFailed);
         }
     }
-    let pid = crate::process::create(root, None)
+    let pid = crate::process::create(root, parent)
         .map_err(|_| crate::elf::ElfError::MappingFailed)?;
     crate::process::mark_ready(pid)
         .map_err(|_| crate::elf::ElfError::MappingFailed)?;
