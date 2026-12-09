@@ -1,7 +1,8 @@
 //! Fixed-capacity, single-core preemptive scheduler for the QEMU virt target.
 //!
 //! Runtime task creation uses a bounded pool of statically reserved EL1 stacks.
-//! Slot reclamation/reuse, SMP, and user-process scheduling remain future work.
+//! EL0 processes use the same scheduler with independent saved user SP state.
+//! SMP and dynamically allocated process stacks remain future work.
 
 use core::mem::size_of;
 use core::ptr::{addr_of_mut, null_mut};
@@ -20,10 +21,11 @@ pub struct InterruptContext {
     pub x: [u64; 31],
     pub elr: u64,
     pub spsr: u64,
-    pub reserved: u64,
+    pub sp_el0: u64,
+    pub reserved: [u64; 2],
 }
 
-const _: () = assert!(size_of::<InterruptContext>() == 272);
+const _: () = assert!(size_of::<InterruptContext>() == 288);
 
 pub type TaskEntry = extern "C" fn() -> !;
 
@@ -62,6 +64,7 @@ static mut INITIALIZED: bool = false;
 static mut ACTIVE: bool = false;
 static SWITCH_COUNT: AtomicU64 = AtomicU64::new(0);
 static REUSED_TASK_SLOTS: AtomicU64 = AtomicU64::new(0);
+static EL0_PREEMPTIONS: AtomicU64 = AtomicU64::new(0);
 static TASK_TICKS: [AtomicU64; MAX_TASKS] =
     [const { AtomicU64::new(0) }; MAX_TASKS];
 
@@ -103,9 +106,33 @@ unsafe fn build_context(stack_index: usize, entry: TaskEntry) -> *mut InterruptC
         elr: entry as usize as u64,
         // EL1h; mask debug, SError and FIQ, leave IRQ unmasked.
         spsr: 0x5 | (1 << 9) | (1 << 8) | (1 << 6),
-        reserved: 0,
+        sp_el0: 0,
+        reserved: [0; 2],
     });
     (*context).x[30] = task_returned_trap as usize as u64;
+    context
+}
+
+/// Build an initial exception frame that enters an AArch64 EL0 program.
+/// The frame lives on the task's private EL1 kernel stack; SP_EL0 points at
+/// the process's separately mapped user stack.
+unsafe fn build_user_context(
+    stack_index: usize,
+    entry: usize,
+    user_stack_top: usize,
+) -> *mut InterruptContext {
+    let stacks = addr_of_mut!(TASK_STACKS) as *mut TaskStack;
+    let stack_start = stacks.add(stack_index) as *mut u8;
+    let stack_end = (stack_start.add(STACK_SIZE) as usize) & !0xFusize;
+    let context = (stack_end - size_of::<InterruptContext>()) as *mut InterruptContext;
+    context.write(InterruptContext {
+        x: [0; 31],
+        elr: entry as u64,
+        // EL0t, with IRQ unmasked. FIQ/SError/debug remain masked.
+        spsr: (1 << 9) | (1 << 8) | (1 << 6),
+        sp_el0: user_stack_top as u64,
+        reserved: [0; 2],
+    });
     context
 }
 
@@ -136,6 +163,7 @@ pub fn init(entries: [TaskEntry; INITIAL_TASK_COUNT]) -> bool {
         ACTIVE = false;
         SWITCH_COUNT.store(0, Ordering::Release);
         REUSED_TASK_SLOTS.store(0, Ordering::Release);
+        EL0_PREEMPTIONS.store(0, Ordering::Release);
         for ticks in TASK_TICKS.iter() { ticks.store(0, Ordering::Release); }
         INITIALIZED = true;
         true
@@ -171,6 +199,9 @@ pub fn on_timer_tick(context: *mut InterruptContext) -> *mut InterruptContext {
         let tasks = addr_of_mut!(TASKS) as *mut TaskControlBlock;
         let current = CURRENT_TASK;
         (*tasks.add(current)).context = context;
+        if ((*context).spsr & 0xF) == 0 {
+            EL0_PREEMPTIONS.fetch_add(1, Ordering::AcqRel);
+        }
         if (*tasks.add(current)).state == TaskState::Running {
             if current < MAX_TASKS {
                 TASK_TICKS[current].fetch_add(1, Ordering::AcqRel);
@@ -352,6 +383,87 @@ pub fn bind_process(task_id: usize, process_id: crate::process::ProcessId) -> bo
     };
     restore_daif(daif);
     bound
+}
+
+/// Add a schedulable EL0 process using one of the fixed task slots.
+/// The process record must already be in Ready state and its user stack must
+/// already be mapped in `address_space_root`.
+pub fn create_user_task(
+    entry: usize,
+    user_stack_top: usize,
+    process_id: crate::process::ProcessId,
+    address_space_root: usize,
+) -> Option<usize> {
+    if entry == 0 || user_stack_top == 0 || address_space_root == 0
+        || address_space_root % crate::memory::FRAME_SIZE != 0
+        || crate::process::state(process_id) != Some(crate::process::ProcessState::Ready)
+        || crate::process::address_space_root(process_id) != Some(address_space_root)
+    { return None; }
+    let daif = disable_irq();
+    let created = unsafe {
+        if !INITIALIZED || ACTIVE { None } else {
+            let tasks = addr_of_mut!(TASKS) as *mut TaskControlBlock;
+            let mut slot = None;
+            for index in 0..MAX_TASKS {
+                if (*tasks.add(index)).state == TaskState::Unused {
+                    slot = Some(index);
+                    break;
+                }
+            }
+            if let Some(index) = slot {
+                (*tasks.add(index)).context = build_user_context(index, entry, user_stack_top);
+                (*tasks.add(index)).state = TaskState::Ready;
+                (*tasks.add(index)).process_id = process_id.0;
+                (*tasks.add(index)).address_space_root = address_space_root;
+                TASK_TICKS[index].store(0, Ordering::Release);
+            }
+            slot
+        }
+    };
+    restore_daif(daif);
+    created
+}
+
+/// Number of timer interrupts that arrived while an EL0 context was running.
+pub fn el0_preemption_count() -> u64 {
+    EL0_PREEMPTIONS.load(Ordering::Acquire)
+}
+
+/// Complete SYS_EXIT for the currently scheduled EL0 task and select another
+/// task without returning to the exited user context.
+pub fn exit_user_current(context: *mut InterruptContext, code: i32) -> *mut InterruptContext {
+    if context.is_null() { return context; }
+    unsafe {
+        if !ACTIVE || CURRENT_TASK >= MAX_TASKS { return context; }
+        let tasks = addr_of_mut!(TASKS) as *mut TaskControlBlock;
+        let current = CURRENT_TASK;
+        let task = &mut *tasks.add(current);
+        task.context = context;
+        task.state = TaskState::Exited;
+        if task.process_id != 0 {
+            let _ = crate::process::exit(crate::process::ProcessId(task.process_id), code);
+        }
+        let mut selected = IDLE_TASK_ID;
+        for offset in 1..=INTERNAL_TASK_COUNT {
+            let candidate = (current + offset) % INTERNAL_TASK_COUNT;
+            if candidate != IDLE_TASK_ID && (*tasks.add(candidate)).state == TaskState::Ready {
+                selected = candidate;
+                break;
+            }
+        }
+        CURRENT_TASK = selected;
+        (*tasks.add(selected)).state = TaskState::Running;
+        if (*tasks.add(selected)).process_id != 0 {
+            let next_pid = crate::process::ProcessId((*tasks.add(selected)).process_id);
+            let _ = crate::process::set_scheduled_state(next_pid, crate::process::ProcessState::Running);
+            let _ = crate::memory::switch_address_space((*tasks.add(selected)).address_space_root);
+        } else {
+            let bootstrap = crate::memory::bootstrap_address_space_root();
+            let _ = crate::memory::switch_address_space(bootstrap);
+        }
+        SWITCH_COUNT.fetch_add(1, Ordering::AcqRel);
+        (*tasks.add(selected)).context
+    }
 }
 
 /// Create a task at runtime using a bounded, statically reserved task stack.
