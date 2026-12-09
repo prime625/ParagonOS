@@ -304,6 +304,27 @@ pub fn block_current_if(condition: impl FnOnce() -> bool) -> bool {
     blocked
 }
 
+/// Wake a blocked EL0 task associated with `process_id`.
+/// Used by child exit to release a parent sleeping in SYS_WAIT.
+pub fn wake_process(process_id: crate::process::ProcessId) -> bool {
+    let daif = disable_irq();
+    let woke = unsafe {
+        let tasks = addr_of_mut!(TASKS) as *mut TaskControlBlock;
+        let mut found = false;
+        for index in 0..MAX_TASKS {
+            let task = &mut *tasks.add(index);
+            if task.process_id == process_id.0 && task.state == TaskState::Blocked {
+                task.state = TaskState::Ready;
+                found = true;
+                break;
+            }
+        }
+        found
+    };
+    restore_daif(daif);
+    woke
+}
+
 /// Wake a blocked ordinary task. Returns false for invalid/non-blocked IDs.
 pub fn wake_task(task_id: usize) -> bool {
     if task_id >= MAX_TASKS { return false; }
@@ -478,7 +499,14 @@ pub fn exit_user_current(context: *mut InterruptContext, code: i32) -> *mut Inte
         task.context = context;
         task.state = TaskState::Exited;
         if task.process_id != 0 {
-            let _ = crate::process::exit(crate::process::ProcessId(task.process_id), code);
+            let exiting_pid = crate::process::ProcessId(task.process_id);
+            let parent = crate::process::parent(exiting_pid);
+            let _ = crate::process::exit(exiting_pid, code);
+            // The parent may be sleeping inside SYS_WAIT. Wake it only after
+            // publishing the child's Exited state, so it cannot miss the exit.
+            if let Some(parent_pid) = parent {
+                let _ = wake_process(parent_pid);
+            }
         }
         let mut selected = IDLE_TASK_ID;
         for offset in 1..=INTERNAL_TASK_COUNT {
