@@ -102,7 +102,7 @@ jobs:
           echo "QEMU observation-window exit status: $qemu_status"
 
           required_markers=(
-            "Version: 0.2.8"
+            "Version: 0.2.9"
             "[ OK ] MMU enabled at EL1"
             "[ OK ] Frame allocation test passed"
             "[ OK ] Frame deallocation test passed"
@@ -124,6 +124,7 @@ jobs:
             "[ OK ] Process reaping and stale-ID rejection passed"
             "[ OK ] Process-aware GETPID and GETPPID syscalls passed"
             "[ OK ] Process-aware state and wait-status syscalls passed"
+            "[ OK ] Syscall PID, parent-permission, and image-selector validation passed"
             "[ OK ] ELF64 AArch64 executable format validation passed"
             "[ OK ] ELF64 PT_LOAD segment mapped into private process memory"
             "[ OK ] ELF entry point and executable page permissions validated"
@@ -196,7 +197,8 @@ jobs:
             "[ OK ] Multiple EL0 processes executed independently"
             "[ OK ] Child process exit status and parent identity verified"
             "[ OK ] SYS_SPAWN created an independently scheduled child"
-            "[ OK ] SYS_WAIT returned child status 42 and reaped it"
+            "[ OK ] SYS_WAIT blocked parent until child exit and returned status 42"
+            "[ OK ] Parent resumed after child-exit wakeup"
             "[ OK ] Spawned child address-space pages reclaimed"
             "[ OK ] Process lifecycle synchronized with scheduler"
             "[ OK ] Kernel tasks continued after user process exit"
@@ -234,7 +236,7 @@ jobs:
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-0.2.8
+          name: paragonos-0.2.9
           path: build-output/
           if-no-files-found: error
           retention-days: 14
