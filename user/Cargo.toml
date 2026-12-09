@@ -1,0 +1,18 @@
+[package]
+name = "paragon-user-program"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[profile.release]
+panic = "abort"
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = false
+
+[dependencies]
+
+[[bin]]
+name = "user_program"
+path = "src/main.rs"
