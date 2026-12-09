@@ -1,8 +1,9 @@
 /*
  * AArch64 EL1 exception vectors.
  * Every vector slot is exactly 128 bytes and the table is 2 KiB aligned.
- * Current-EL SPx IRQ saves x0-x30 plus ELR_EL1/SPSR_EL1, calls Rust, and
- * restores the selected task context before exception return.
+ * IRQ and lower-EL synchronous entries save the complete integer and
+ * FP/ASIMD register context before calling Rust. Each scheduled task owns
+ * Q0-Q31, FPCR and FPSR in its saved context frame.
  */
 
 .section .text.vectors, "ax"
@@ -53,11 +54,59 @@ exception_vectors:
 
 .size exception_vectors, . - exception_vectors
 
-/* Context layout: x0..x30 at 0..240, ELR at 248, SPSR at 256, SP_EL0 at 264, padding at 272..280. */
+/* Context layout: x0..x30 at 0..240, ELR 248, SPSR 256, SP_EL0 264,
+ * padding 272..280, Q0-Q31 at 288..784, FPCR 800, FPSR 808; total 816. */
+/* Save/restore the complete SIMD register bank and FP control state. */
+.macro SAVE_FP_SIMD
+    stp q0,  q1,  [sp, #288]
+    stp q2,  q3,  [sp, #320]
+    stp q4,  q5,  [sp, #352]
+    stp q6,  q7,  [sp, #384]
+    stp q8,  q9,  [sp, #416]
+    stp q10, q11, [sp, #448]
+    stp q12, q13, [sp, #480]
+    stp q14, q15, [sp, #512]
+    stp q16, q17, [sp, #544]
+    stp q18, q19, [sp, #576]
+    stp q20, q21, [sp, #608]
+    stp q22, q23, [sp, #640]
+    stp q24, q25, [sp, #672]
+    stp q26, q27, [sp, #704]
+    stp q28, q29, [sp, #736]
+    stp q30, q31, [sp, #768]
+    mrs x9, FPCR
+    str x9, [sp, #800]
+    mrs x9, FPSR
+    str x9, [sp, #808]
+.endm
+
+.macro RESTORE_FP_SIMD
+    ldr x9, [sp, #800]
+    msr FPCR, x9
+    ldr x9, [sp, #808]
+    msr FPSR, x9
+    ldp q0,  q1,  [sp, #288]
+    ldp q2,  q3,  [sp, #320]
+    ldp q4,  q5,  [sp, #352]
+    ldp q6,  q7,  [sp, #384]
+    ldp q8,  q9,  [sp, #416]
+    ldp q10, q11, [sp, #448]
+    ldp q12, q13, [sp, #480]
+    ldp q14, q15, [sp, #512]
+    ldp q16, q17, [sp, #544]
+    ldp q18, q19, [sp, #576]
+    ldp q20, q21, [sp, #608]
+    ldp q22, q23, [sp, #640]
+    ldp q24, q25, [sp, #672]
+    ldp q26, q27, [sp, #704]
+    ldp q28, q29, [sp, #736]
+    ldp q30, q31, [sp, #768]
+.endm
+
 .global irq_entry
 .type irq_entry, %function
 irq_entry:
-    sub sp, sp, #288
+    sub sp, sp, #816
     stp x0,  x1,  [sp, #0]
     stp x2,  x3,  [sp, #16]
     stp x4,  x5,  [sp, #32]
@@ -81,6 +130,7 @@ irq_entry:
     mrs x9, SP_EL0
     str x9, [sp, #264]
     stp xzr, xzr, [sp, #272]
+    SAVE_FP_SIMD
 
     mov x0, sp
     bl irq_handler
@@ -93,6 +143,7 @@ irq_entry:
     msr SPSR_EL1, x9
     ldr x9, [sp, #264]
     msr SP_EL0, x9
+    RESTORE_FP_SIMD
 
     ldp x0,  x1,  [sp, #0]
     ldp x2,  x3,  [sp, #16]
@@ -110,7 +161,7 @@ irq_entry:
     ldp x26, x27, [sp, #208]
     ldp x28, x29, [sp, #224]
     ldr x30, [sp, #240]
-    add sp, sp, #288
+    add sp, sp, #816
     eret
 .size irq_entry, . - irq_entry
 
@@ -125,6 +176,7 @@ start_task_context:
     msr SPSR_EL1, x9
     ldr x9, [sp, #264]
     msr SP_EL0, x9
+    RESTORE_FP_SIMD
 
     ldp x0,  x1,  [sp, #0]
     ldp x2,  x3,  [sp, #16]
@@ -142,7 +194,7 @@ start_task_context:
     ldp x26, x27, [sp, #208]
     ldp x28, x29, [sp, #224]
     ldr x30, [sp, #240]
-    add sp, sp, #288
+    add sp, sp, #816
     /* eret restores the task's SPSR_EL1, which enables IRQ for EL1h. */
     eret
 .size start_task_context, . - start_task_context
@@ -152,7 +204,7 @@ start_task_context:
 .global sync_entry
 .type sync_entry, %function
 sync_entry:
-    sub sp, sp, #288
+    sub sp, sp, #816
     stp x0,  x1,  [sp, #0]
     stp x2,  x3,  [sp, #16]
     stp x4,  x5,  [sp, #32]
@@ -176,6 +228,7 @@ sync_entry:
     mrs x9, SP_EL0
     str x9, [sp, #264]
     stp xzr, xzr, [sp, #272]
+    SAVE_FP_SIMD
     mov x0, sp
     bl sync_handler
     mov sp, x0
@@ -185,6 +238,7 @@ sync_entry:
     msr SPSR_EL1, x9
     ldr x9, [sp, #264]
     msr SP_EL0, x9
+    RESTORE_FP_SIMD
     ldp x0,  x1,  [sp, #0]
     ldp x2,  x3,  [sp, #16]
     ldp x4,  x5,  [sp, #32]
@@ -201,7 +255,7 @@ sync_entry:
     ldp x26, x27, [sp, #208]
     ldp x28, x29, [sp, #224]
     ldr x30, [sp, #240]
-    add sp, sp, #288
+    add sp, sp, #816
     eret
 .size sync_entry, . - sync_entry
 

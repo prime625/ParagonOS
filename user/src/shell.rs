@@ -51,9 +51,8 @@ fn read_byte() -> u8 {
     }
 }
 
-// Keep this early EL0 shell comparison strictly scalar. The kernel has not
-// enabled FP/ASIMD access or implemented SIMD register context switching yet.
-// Volatile byte loads prevent LLVM from lowering slice comparison to NEON.
+// Keep command matching explicit and bytewise. The kernel now enables
+// FP/ASIMD and preserves its complete register state across task switches.
 fn same(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;

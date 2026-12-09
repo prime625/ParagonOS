@@ -37,10 +37,9 @@ fn read_u16(b: &[u8], o: usize) -> Result<u16, ElfError> {
     Ok(u16::from_le_bytes([s[0],s[1]]))
 }
 
-// Keep early-kernel ELF memory operations scalar. The kernel has not yet
-// enabled FP/ASIMD access or implemented SIMD register context switching.
-// Volatile byte accesses prevent LLVM from replacing these loops with NEON
-// vector loads/stores, which would trap while CPACR_EL1.FPEN is zero.
+// Keep ELF image copying and zero-fill bytewise for explicit, bounded access
+// to user mappings. FP/ASIMD is enabled by the boot path and its complete
+// register state is preserved by the scheduler's exception context frames.
 unsafe fn zero_bytes_scalar(dst: *mut u8, len: usize) {
     for i in 0..len {
         core::ptr::write_volatile(dst.add(i), 0);

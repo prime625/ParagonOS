@@ -14,6 +14,15 @@ _start:
     add  x0, x0, :lo12:boot_stack_top
     mov  sp, x0
 
+    /* Permit EL0/EL1 FP and Advanced SIMD. Task context switching preserves
+       Q0-Q31, FPCR and FPSR in each scheduler context frame. */
+    mrs  x9, CPACR_EL1
+    mov  x10, #3
+    lsl  x10, x10, #20
+    orr  x9, x9, x10
+    msr  CPACR_EL1, x9
+    isb
+
     adrp x1, __bss_start
     add  x1, x1, :lo12:__bss_start
     adrp x2, __bss_end

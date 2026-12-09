@@ -60,6 +60,17 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("[ OK ] Stack and BSS initialized\n");
     uart.write_str("[ OK ] PL011 UART responding\n");
 
+    let cpacr: u64;
+    unsafe {
+        core::arch::asm!("mrs {0}, CPACR_EL1", out(reg) cpacr,
+            options(nomem, nostack, preserves_flags));
+    }
+    if ((cpacr >> 20) & 0b11) != 0b11 {
+        uart.write_str("[FAIL] FP/ASIMD access is not enabled\n");
+        halt();
+    }
+    uart.write_str("[ OK ] FP/ASIMD enabled; per-task context switching available\n");
+
     let (current_el, midr, mpidr) = read_cpu_registers();
     uart.write_str("[ OK ] CPU information read\nCurrentEL: ");
     uart.write_hex(current_el);

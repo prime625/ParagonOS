@@ -23,9 +23,14 @@ pub struct InterruptContext {
     pub spsr: u64,
     pub sp_el0: u64,
     pub reserved: [u64; 2],
+    /// Complete AArch64 Advanced SIMD register bank (Q0-Q31).
+    pub q: [u128; 32],
+    /// Floating-point control and status registers.
+    pub fpcr: u64,
+    pub fpsr: u64,
 }
 
-const _: () = assert!(size_of::<InterruptContext>() == 288);
+const _: () = assert!(size_of::<InterruptContext>() == 816);
 
 pub type TaskEntry = extern "C" fn() -> !;
 
@@ -110,6 +115,9 @@ unsafe fn build_context(stack_index: usize, entry: TaskEntry) -> *mut InterruptC
         spsr: 0x5 | (1 << 9) | (1 << 8) | (1 << 6),
         sp_el0: 0,
         reserved: [0; 2],
+        q: [0; 32],
+        fpcr: 0,
+        fpsr: 0,
     });
     (*context).x[30] = task_returned_trap as usize as u64;
     context
@@ -139,6 +147,9 @@ unsafe fn build_user_context(
         spsr: (1 << 9) | (1 << 8) | (1 << 6),
         sp_el0: user_stack_top as u64,
         reserved: [0; 2],
+        q: [0; 32],
+        fpcr: 0,
+        fpsr: 0,
     });
     context
 }
