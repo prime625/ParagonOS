@@ -103,7 +103,7 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.2.4\n");
+    uart.write_str("Version: 0.2.5\n");
     uart.write_str("--------------------------------\n");
     uart.write_str("[ OK ] ARM64 entry point reached\n");
     uart.write_str("[ OK ] Stack and BSS initialized\n");
@@ -482,6 +482,14 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("[ OK ] SVC syscall dispatcher responded\n");
     uart.write_str("[ OK ] User task returned to EL1 via exit syscall\n");
     uart.write_str("[ OK ] User/kernel privilege transition test passed\n");
+
+    // Execute a separately compiled ELF64 image in EL0 and verify its SVC exit.
+    uart.write_str("[ OK ] Independent user ELF staged in kernel image\n");
+    match syscall::run_independent_user_program(process_b_root) {
+        Ok(42) => uart.write_str("[ OK ] Independently compiled user ELF executed in EL0\n[ OK ] User ELF SYS_EXIT returned status 42\n"),
+        Ok(status) => { uart.write_str("[FAIL] User ELF returned unexpected status: "); uart.write_dec(status as usize); uart.write_str("\n"); halt(); }
+        Err(_) => { uart.write_str("[FAIL] Independent user ELF execution failed\n"); halt(); }
+    }
 
     // Validate the kernel object table before starting preemptive scheduling.
     if !object::self_test() {
