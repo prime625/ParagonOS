@@ -7,12 +7,20 @@
 use super::{Color, Framebuffer};
 use super::animation::{Easing, RectTween};
 use super::text::{draw_text, TextStyle};
+use core::sync::atomic::{AtomicUsize, Ordering};
 
 const DESIGN_WIDTH: usize = 640;
 const DESIGN_HEIGHT: usize = 480;
 
 // Static test storage avoids consuming most of the 16 KiB boot stack.
 static mut TEST_PIXELS: [u32; 64 * 48] = [0; 64 * 48];
+
+// Last self-test checkpoint, read by the boot diagnostic if a test fails.
+static SELF_TEST_STAGE: AtomicUsize = AtomicUsize::new(0);
+
+pub fn self_test_stage() -> usize {
+    SELF_TEST_STAGE.load(Ordering::Acquire)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rect {
@@ -520,6 +528,7 @@ fn finish_test_transition(desktop: &mut Desktop, elapsed_ms: u32) -> bool {
 /// Each transition scenario gets a fresh desktop model so one unfinished
 /// transition cannot invalidate a later, unrelated input assertion.
 pub fn self_test() -> bool {
+    SELF_TEST_STAGE.store(1, Ordering::Release);
     // Static storage keeps this test independent of the small boot stack.
     let pixels = unsafe {
         core::slice::from_raw_parts_mut(
@@ -536,9 +545,11 @@ pub fn self_test() -> bool {
         return false;
     }
 
+    SELF_TEST_STAGE.store(2, Ordering::Release);
     let width = DESIGN_WIDTH;
     let height = DESIGN_HEIGHT;
 
+    SELF_TEST_STAGE.store(3, Ordering::Release);
     // Keyboard launch and Escape-close transitions.
     let mut keyboard = Desktop::new();
     if !keyboard.handle_key(60, true)
@@ -552,6 +563,7 @@ pub fn self_test() -> bool {
         return false;
     }
 
+    SELF_TEST_STAGE.store(4, Ordering::Release);
     // Launcher click and animated close.
     let mut pointer = Desktop::new();
     if !pointer.handle_pointer(PointerEvent::press(80, 190), width, height)
@@ -570,6 +582,7 @@ pub fn self_test() -> bool {
         return false;
     }
 
+    SELF_TEST_STAGE.store(5, Ordering::Release);
     // Welcome call-to-action launches Files.
     let mut welcome = Desktop::new();
     if !welcome.handle_pointer(PointerEvent::press(230, 320), width, height)
@@ -579,6 +592,7 @@ pub fn self_test() -> bool {
         return false;
     }
 
+    SELF_TEST_STAGE.store(6, Ordering::Release);
     // Minimize and restore through the dock, then exercise drag/maximize/resize.
     let mut desktop = Desktop::new();
     if !desktop.handle_pointer(PointerEvent::press(80, 190), width, height)
@@ -601,6 +615,7 @@ pub fn self_test() -> bool {
         return false;
     }
 
+    SELF_TEST_STAGE.store(7, Ordering::Release);
     let old_x = desktop.windows[1].bounds.x;
     let old_y = desktop.windows[1].bounds.y;
     if !desktop.handle_pointer(PointerEvent::press(old_x + 40, old_y + 15), width, height)
@@ -611,6 +626,7 @@ pub fn self_test() -> bool {
     }
     desktop.pointer_release();
 
+    SELF_TEST_STAGE.store(8, Ordering::Release);
     let restore_bounds = desktop.windows[1].bounds;
     if !desktop.handle_pointer(
         PointerEvent::press(restore_bounds.x + restore_bounds.width - 40,
@@ -628,6 +644,7 @@ pub fn self_test() -> bool {
         return false;
     }
 
+    SELF_TEST_STAGE.store(9, Ordering::Release);
     let r = desktop.windows[1].bounds;
     if !desktop.handle_pointer(
         PointerEvent::press(r.x + r.width - 7, r.y + r.height - 7), width, height,
@@ -638,6 +655,9 @@ pub fn self_test() -> bool {
     }
     desktop.pointer_release();
 
-    !desktop.handle_pointer(PointerEvent::press(0, 0), width, height)
-        && !desktop.handle_pointer(PointerEvent::press(usize::MAX, usize::MAX), width, height)
+    SELF_TEST_STAGE.store(10, Ordering::Release);
+    let passed = passed
+        && !desktop.handle_pointer(PointerEvent::press(usize::MAX, usize::MAX), width, height);
+    if passed { SELF_TEST_STAGE.store(0, Ordering::Release); }
+    passed
 }

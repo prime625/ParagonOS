@@ -150,7 +150,9 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         uart.write_str("[ OK ] Window resizing and pointer capture self-test passed\n");
         uart.write_str("[ OK ] Animated window open, close, minimize, maximize, and restore passed\n");
     } else {
-        uart.write_str("[FAIL] Graphical desktop environment self-test failed\n");
+        uart.write_str("[FAIL] Graphical desktop environment self-test failed; stage=");
+        uart.write_dec(graphics::desktop::self_test_stage());
+        uart.write_str("\n");
         halt();
     }
     if drivers::display::self_test() {
