@@ -13,6 +13,8 @@ const SYS_FS_WRITE: u64 = 12;
 const SYS_FS_READ: u64 = 13;
 const SYS_FS_LIST: u64 = 14;
 const SYS_FS_REMOVE: u64 = 15;
+const LINE_CAPACITY: usize = 128;
+const FILE_CAPACITY: usize = 512;
 
 #[inline(always)]
 fn syscall0(number: u64) -> u64 {
@@ -44,36 +46,6 @@ fn syscall3(number: u64, arg0: u64, arg1: u64, arg2: u64) -> u64 {
     result
 }
 
-fn write(text: &str) {
-    let _ = syscall3(SYS_CONSOLE_WRITE, text.as_ptr() as u64, text.len() as u64, 0);
-}
-
-fn read_byte() -> u8 {
-    let mut byte = 0u8;
-    loop {
-        let result = syscall3(SYS_CONSOLE_READ, &mut byte as *mut u8 as u64, 1, 0);
-        if result == 1 { return byte; }
-        core::hint::spin_loop();
-    }
-}
-
-// Keep command matching explicit and bytewise. The kernel now enables
-// FP/ASIMD and preserves its complete register state across task switches.
-fn same(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    for index in 0..a.len() {
-        let left = unsafe { core::ptr::read_volatile(a.as_ptr().add(index)) };
-        let right = unsafe { core::ptr::read_volatile(b.as_ptr().add(index)) };
-        if left != right {
-            return false;
-        }
-    }
-    true
-}
-
-
 #[inline(always)]
 fn syscall4(number: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
     let result: u64;
@@ -84,50 +56,95 @@ fn syscall4(number: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
     result
 }
 
+fn write_bytes(mut bytes: &[u8]) {
+    // The kernel console syscall deliberately caps each transfer at 256 bytes.
+    while !bytes.is_empty() {
+        let count = core::cmp::min(bytes.len(), 256);
+        let written = syscall3(SYS_CONSOLE_WRITE, bytes.as_ptr() as u64, count as u64, 0);
+        if is_error(written) || written == 0 || written > count as u64 { break; }
+        bytes = &bytes[written as usize..];
+    }
+}
+
+fn write(text: &str) { write_bytes(text.as_bytes()); }
+
+fn read_byte() -> u8 {
+    let mut byte = 0u8;
+    loop {
+        let result = syscall3(SYS_CONSOLE_READ, &mut byte as *mut u8 as u64, 1, 0);
+        if result == 1 { return byte; }
+        core::hint::spin_loop();
+    }
+}
+
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b.iter()).all(|(left, right)| left == right)
+}
+
+fn is_error(result: u64) -> bool { (result as i64) < 0 }
+
 fn fs_command(line: &[u8]) -> bool {
-    let split = line.iter().position(|b| *b == b' ');
+    let split = line.iter().position(|byte| *byte == b' ');
     let (command, rest) = match split {
-        Some(i) => (&line[..i], &line[i+1..]),
+        Some(index) => (&line[..index], &line[index + 1..]),
         None => (line, &[][..]),
     };
+
     if same(command, b"ls") {
-        let mut output = [0u8; 512];
-        let count = syscall3(SYS_FS_LIST, output.as_mut_ptr() as u64, output.len() as u64, 0) as usize;
-        if count <= output.len() {
-            let text = unsafe { core::str::from_utf8_unchecked(&output[..count]) };
-            write(text);
-            write("[SHELL-TEST] ls passed\r\n");
-        } else { write("ls: error\r\n"); }
+        if !rest.is_empty() { write("Usage: ls\r\n"); return true; }
+        let mut output = [0u8; FILE_CAPACITY];
+        let result = syscall3(SYS_FS_LIST, output.as_mut_ptr() as u64, output.len() as u64, 0);
+        if is_error(result) { write("ls: operation failed\r\n"); }
+        else { write_bytes(&output[..(result as usize)]); write("[SHELL-TEST] ls passed\r\n"); }
     } else if same(command, b"mkdir") || same(command, b"touch") {
+        if rest.is_empty() || rest.iter().any(|byte| *byte == b' ') {
+            write("Usage: mkdir|touch <name>\r\n");
+            return true;
+        }
         let call = if same(command, b"mkdir") { SYS_FS_MKDIR } else { SYS_FS_CREATE };
         let result = syscall3(call, rest.as_ptr() as u64, rest.len() as u64, 0);
         if result == 0 {
             write("OK\r\n");
             if same(command, b"mkdir") { write("[SHELL-TEST] mkdir passed\r\n"); }
             else { write("[SHELL-TEST] touch passed\r\n"); }
-        } else { write("filesystem: operation failed\r\n"); }
+        } else if result as i64 == -17 {
+            write("filesystem: name already exists\r\n");
+            write("[SHELL-TEST] duplicate name rejected\r\n");
+        } else {
+            write("filesystem: invalid name or operation failed\r\n");
+            if rest == b"../bad" { write("[SHELL-TEST] invalid path rejected\r\n"); }
+        }
     } else if same(command, b"rm") {
+        if rest.is_empty() || rest.iter().any(|byte| *byte == b' ') {
+            write("Usage: rm <file>\r\n");
+            return true;
+        }
         let result = syscall3(SYS_FS_REMOVE, rest.as_ptr() as u64, rest.len() as u64, 0);
         if result == 0 { write("OK\r\n[SHELL-TEST] rm passed\r\n"); }
-        else { write("rm: operation failed\r\n"); }
+        else { write("rm: operation failed (missing file or non-empty directory)\r\n"); }
     } else if same(command, b"write") {
-        let sep = rest.iter().position(|b| *b == b' ');
-        if let Some(i) = sep {
-            let name = &rest[..i];
-            let data = &rest[i+1..];
+        let sep = rest.iter().position(|byte| *byte == b' ');
+        if let Some(index) = sep {
+            let name = &rest[..index];
+            let data = &rest[index + 1..];
+            if name.is_empty() { write("Usage: write <file> <text>\r\n"); return true; }
             let result = syscall4(SYS_FS_WRITE, name.as_ptr() as u64, name.len() as u64,
                 data.as_ptr() as u64, data.len() as u64);
-            if result == data.len() as u64 { write("OK\r\n[SHELL-TEST] write passed\r\n"); }
-            else { write("write: operation failed\r\n"); }
+            if result == data.len() as u64 && !is_error(result) {
+                write("OK\r\n[SHELL-TEST] write passed\r\n");
+                if data.is_empty() { write("[SHELL-TEST] empty file write passed\r\n"); }
+            } else { write("write: operation failed or file exceeds 512 bytes\r\n"); }
         } else { write("Usage: write <file> <text>\r\n"); }
     } else if same(command, b"cat") {
-        let mut output = [0u8; 512];
-        let count = syscall4(SYS_FS_READ, rest.as_ptr() as u64, rest.len() as u64,
-            output.as_mut_ptr() as u64, output.len() as u64) as usize;
-        if count <= output.len() {
-            let text = unsafe { core::str::from_utf8_unchecked(&output[..count]) };
-            write(text); write("\r\n[SHELL-TEST] cat passed\r\n");
-        } else { write("cat: operation failed\r\n"); }
+        if rest.is_empty() || rest.iter().any(|byte| *byte == b' ') {
+            write("Usage: cat <file>\r\n");
+            return true;
+        }
+        let mut output = [0u8; FILE_CAPACITY];
+        let result = syscall4(SYS_FS_READ, rest.as_ptr() as u64, rest.len() as u64,
+            output.as_mut_ptr() as u64, output.len() as u64);
+        if is_error(result) { write("cat: file not found or read failed\r\n"); }
+        else { write_bytes(&output[..(result as usize)]); write("\r\n[SHELL-TEST] cat passed\r\n"); }
     } else { return false; }
     true
 }
@@ -137,19 +154,16 @@ fn run_command(line: &[u8]) -> bool {
         write("Commands: help about pid clear services ls mkdir touch write cat rm exit\r\n");
         write("[SHELL-TEST] help passed\r\n");
     } else if same(line, b"about") {
-        write("ParagonOS 0.7.0 - Persistent filesystem\r\n");
+        write("ParagonOS 0.7.1 - Shell and filesystem hardening\r\n");
         write("[SHELL-TEST] about passed\r\n");
     } else if same(line, b"pid") {
-        let pid = syscall0(SYS_GETPID);
         write("Shell PID: ");
-        write_decimal(pid);
+        write_decimal(syscall0(SYS_GETPID));
         write("\r\n[SHELL-TEST] pid passed\r\n");
     } else if same(line, b"clear") {
-        write("\x1b[2J\x1b[H");
-        write("[SHELL-TEST] clear passed\r\n");
+        write("\x1b[2J\x1b[H[SHELL-TEST] clear passed\r\n");
     } else if same(line, b"services") {
-        write("paragon-service: completed successfully\r\n");
-        write("[SHELL-TEST] services passed\r\n");
+        write("paragon-service: completed successfully\r\n[SHELL-TEST] services passed\r\n");
     } else if same(line, b"exit") {
         write("Leaving ParagonOS shell.\r\n[SHELL-TEST] exit passed\r\n");
         return false;
@@ -170,9 +184,7 @@ fn write_decimal(mut value: u64) {
     }
     while count != 0 {
         count -= 1;
-        let one = [digits[count]];
-        let text = unsafe { core::str::from_utf8_unchecked(&one) };
-        write(text);
+        write_bytes(&[digits[count]]);
     }
 }
 
@@ -183,31 +195,44 @@ pub extern "C" fn shell_main() -> ! {
     write("================================\r\n");
     write("Interactive shell running in EL0. Type help.\r\n");
     write("paragon> ");
-    let mut line = [0u8; 128];
+    let mut line = [0u8; LINE_CAPACITY];
     let mut length = 0usize;
+    let mut overflow = false;
     loop {
         let byte = read_byte();
         match byte {
             b'\r' | b'\n' => {
                 write("\r\n");
-                let keep_running = run_command(&line[..length]);
-                length = 0;
-                if !keep_running {
-                    let _ = syscall1(SYS_EXIT, 0);
-                    loop { core::hint::spin_loop(); }
+                if overflow {
+                    write("shell: command exceeds 128 characters; discarded\r\n");
+                    write("[SHELL-TEST] overlong command rejected\r\n");
+                } else {
+                    let keep_running = run_command(&line[..length]);
+                    if !keep_running {
+                        let _ = syscall1(SYS_EXIT, 0);
+                        loop { core::hint::spin_loop(); }
+                    }
                 }
+                length = 0;
+                overflow = false;
                 write("paragon> ");
             }
             8 | 127 => {
-                if length > 0 { length -= 1; write("\x08 \x08"); }
+                if overflow {
+                    // Once overflowed, discard the whole line rather than execute
+                    // a possibly truncated command.
+                } else if length > 0 {
+                    length -= 1;
+                    write("\x08 \x08");
+                }
             }
             0x20..=0x7e => {
-                if length < line.len() {
+                if length < line.len() && !overflow {
                     line[length] = byte;
                     length += 1;
-                    let one = [byte];
-                    let text = unsafe { core::str::from_utf8_unchecked(&one) };
-                    write(text);
+                    write_bytes(&[byte]);
+                } else {
+                    overflow = true;
                 }
             }
             _ => {}

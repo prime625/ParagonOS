@@ -91,7 +91,8 @@ jobs:
 
           set +e
           # Feed a deterministic command sequence through the emulated UART.
-          { sleep 2; for command in help about pid clear services "mkdir documents" "touch hello.txt" "write hello.txt Hello-ParagonOS" "cat hello.txt" ls "rm hello.txt" "touch reboot.txt" "write reboot.txt Persistent-ParagonOS" exit; do printf '%s\n' "$command"; sleep 1; done; } | timeout --signal=TERM --kill-after=2s 35s qemu-system-aarch64 \
+          long_command=$(printf 'x%.0s' {1..140})
+          { sleep 2; for command in help about pid clear services "mkdir documents" "touch hello.txt" "touch hello.txt" "touch ../bad" "write hello.txt Hello-ParagonOS" "cat hello.txt" ls "rm hello.txt" "touch empty.txt" "write empty.txt " "cat empty.txt" "rm empty.txt" "touch reboot.txt" "write reboot.txt Persistent-ParagonOS" "$long_command" help exit; do printf '%s\n' "$command"; sleep 1; done; } | timeout --signal=TERM --kill-after=2s 35s qemu-system-aarch64 \
             -machine virt \
             -global virtio-mmio.force-legacy=false \
             -cpu cortex-a57 \
@@ -112,7 +113,7 @@ jobs:
           echo "QEMU observation-window exit status: $qemu_status"
 
           required_markers=(
-            "Version: 0.7.0"
+            "Version: 0.7.1"
             "[ OK ] VirtIO-MMIO block device registered (virtio-blk0)"
             "[ OK ] VirtIO block sector read/write test passed"
             "[ OK ] Persistent disk marker initialized and verified"
@@ -230,12 +231,16 @@ jobs:
             "[SHELL-TEST] services passed"
             "[SHELL-TEST] mkdir passed"
             "[SHELL-TEST] touch passed"
+            "[SHELL-TEST] duplicate name rejected"
+            "[SHELL-TEST] invalid path rejected"
             "[SHELL-TEST] write passed"
+            "[SHELL-TEST] empty file write passed"
             "[SHELL-TEST] cat passed"
             "[SHELL-TEST] ls passed"
             "[SHELL-TEST] rm passed"
             "[SHELL-TEST] touch passed"
             "[SHELL-TEST] write passed"
+            "[SHELL-TEST] overlong command rejected"
             "[SHELL-TEST] exit passed"
             "[ OK ] Interactive userland shell command sequence passed"
             "[ OK ] Multiple EL0 processes executed independently"
@@ -319,7 +324,7 @@ jobs:
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-0.6.0
+          name: paragonos-0.7.1
           path: build-output/
           if-no-files-found: error
           retention-days: 14

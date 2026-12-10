@@ -71,8 +71,13 @@ fn persist_node(index: usize) -> Result<(), i64> {
 }
 
 fn valid_name(name: &[u8]) -> bool {
-    !name.is_empty() && name.len() < NAME &&
-    name.iter().all(|b| b.is_ascii_alphanumeric() || matches!(*b, b'.' | b'_' | b'-'))
+    !name.is_empty()
+        && name.len() < NAME
+        && name != b"."
+        && name != b".."
+        && name.iter().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(*b, b'.' | b'_' | b'-')
+        })
 }
 fn find(name: &[u8]) -> Option<usize> {
     unsafe {
@@ -90,15 +95,23 @@ fn free_slot() -> Option<usize> {
 /// Mount the on-disk ParagonFS volume. A blank disk is formatted automatically.
 pub fn init() -> Result<(), i64> {
     lock();
+    unsafe { INITIALIZED = false; }
     let result = (|| {
         let id = crate::drivers::virtio_blk::device_id();
         if id == 0 { return Err(-19); }
         unsafe { BLOCK_DEVICE = id; }
         let mut header = [0u8; SECTOR];
         read_disk_sector(DISK_BASE, &mut header)?;
-        let formatted = &header[..8] == MAGIC
-            && u32::from_le_bytes([header[8], header[9], header[10], header[11]]) == VERSION;
-        unsafe { NODES_TABLE = [Node::EMPTY; NODES]; }
+        let blank = header.iter().all(|byte| *byte == 0);
+        let has_magic = &header[..8] == MAGIC;
+        let version = u32::from_le_bytes([header[8], header[9], header[10], header[11]]);
+        if has_magic && version != VERSION { return Err(-95); }
+        if !blank && !has_magic { return Err(-5); }
+        let formatted = has_magic && version == VERSION;
+        unsafe {
+            NODES_TABLE = [Node::EMPTY; NODES];
+            INITIALIZED = false;
+        }
         if formatted {
             for i in 1..NODES {
                 let mut meta = [0u8; SECTOR];
@@ -113,7 +126,10 @@ pub fn init() -> Result<(), i64> {
                 let data_len = u16::from_le_bytes([meta[2], meta[3]]) as usize;
                 if name_len == 0 || name_len >= NAME || data_len > DATA { return Err(-5); }
                 let name = &meta[4..4 + name_len];
-                if !valid_name(name) { return Err(-5); }
+                if !valid_name(name) || (kind == Kind::Directory && data_len != 0) {
+                    return Err(-5);
+                }
+                if find(name).is_some() { return Err(-5); }
                 let mut data = [0u8; SECTOR];
                 if kind == Kind::File { read_disk_sector(node_data_sector(i), &mut data)?; }
                 unsafe {
@@ -151,7 +167,8 @@ pub fn init() -> Result<(), i64> {
 pub fn create(name: &[u8], directory: bool) -> Result<(), i64> {
     if !valid_name(name) { return Err(-22); }
     lock();
-    let result = if find(name).is_some() { Err(-17) } else if let Some(i) = free_slot() {
+    let result = if !unsafe { INITIALIZED } { Err(-19) }
+    else if find(name).is_some() { Err(-17) } else if let Some(i) = free_slot() {
         unsafe {
             let n = &mut NODES_TABLE[i];
             n.kind = if directory { Kind::Directory } else { Kind::File };
@@ -167,9 +184,10 @@ pub fn create(name: &[u8], directory: bool) -> Result<(), i64> {
     unlock(); result
 }
 pub fn write(name: &[u8], bytes: &[u8]) -> Result<usize, i64> {
+    if !valid_name(name) { return Err(-22); }
     if bytes.len() > DATA { return Err(-27); }
     lock();
-    let result = match find(name) {
+    let result = if !unsafe { INITIALIZED } { Err(-19) } else { match find(name) {
         None => Err(-2),
         Some(i) => unsafe {
             let old = NODES_TABLE[i];
@@ -184,12 +202,13 @@ pub fn write(name: &[u8], bytes: &[u8]) -> Result<usize, i64> {
                 }
             }
         }
-    };
+    }};
     unlock(); result
 }
 pub fn read(name: &[u8], out: &mut [u8]) -> Result<usize, i64> {
+    if !valid_name(name) { return Err(-22); }
     lock();
-    let result = match find(name) {
+    let result = if !unsafe { INITIALIZED } { Err(-19) } else { match find(name) {
         None => Err(-2),
         Some(i) => unsafe {
             let n = &NODES_TABLE[i];
@@ -200,11 +219,12 @@ pub fn read(name: &[u8], out: &mut [u8]) -> Result<usize, i64> {
                 Ok(count)
             }
         }
-    };
+    }};
     unlock(); result
 }
 pub fn list(out: &mut [u8]) -> Result<usize, i64> {
     lock();
+    if !unsafe { INITIALIZED } { unlock(); return Err(-19); }
     let mut used = 0usize;
     let mut error = false;
     unsafe {
@@ -222,8 +242,9 @@ pub fn list(out: &mut [u8]) -> Result<usize, i64> {
     if error { Err(-28) } else { Ok(used) }
 }
 pub fn remove(name: &[u8]) -> Result<(), i64> {
+    if !valid_name(name) { return Err(-22); }
     lock();
-    let result = match find(name) {
+    let result = if !unsafe { INITIALIZED } { Err(-19) } else { match find(name) {
         None => Err(-2),
         Some(i) => unsafe {
             if NODES_TABLE[i].kind == Kind::Directory { Err(-21) }
@@ -236,7 +257,7 @@ pub fn remove(name: &[u8]) -> Result<(), i64> {
                 }
             }
         }
-    };
+    }};
     unlock(); result
 }
 

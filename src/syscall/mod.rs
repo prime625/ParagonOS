@@ -473,7 +473,8 @@ fn dispatch_fs_call(pid: crate::process::ProcessId, frame: &InterruptContext) ->
     let path_len = frame.x[1] as usize;
     if number == SYS_FS_LIST {
         let out_ptr = path_ptr;
-        let capacity = path_len.min(MAX_DATA);
+        if path_len > MAX_DATA { return ERR_INVALID as u64; }
+        let capacity = path_len;
         if capacity == 0 { return 0; }
         if !unsafe { crate::memory::process_user_range_valid(root, out_ptr, capacity, true) } {
             return ERR_FAULT as u64;
@@ -487,8 +488,8 @@ fn dispatch_fs_call(pid: crate::process::ProcessId, frame: &InterruptContext) ->
             Err(e) => e as u64,
         };
     }
-    if path_len == 0 || path_len > MAX_PATH ||
-        !unsafe { crate::memory::process_user_range_valid(root, path_ptr, path_len, false) } {
+    if path_len == 0 || path_len > MAX_PATH { return ERR_INVALID as u64; }
+    if !unsafe { crate::memory::process_user_range_valid(root, path_ptr, path_len, false) } {
         return ERR_FAULT as u64;
     }
     let mut path = [0u8; MAX_PATH];
@@ -500,8 +501,16 @@ fn dispatch_fs_call(pid: crate::process::ProcessId, frame: &InterruptContext) ->
         SYS_FS_REMOVE => crate::fs::remove(name).map(|_| 0).unwrap_or_else(|e| e) as u64,
         SYS_FS_WRITE | SYS_FS_READ => {
             let buffer_ptr = frame.x[2] as usize;
-            let length = (frame.x[3] as usize).min(MAX_DATA);
-            if length == 0 { return 0; }
+            let length = frame.x[3] as usize;
+            if length > MAX_DATA { return ERR_INVALID as u64; }
+            if length == 0 {
+                if number == SYS_FS_WRITE {
+                    return crate::fs::write(name, &[]).map(|n| n as u64)
+                        .unwrap_or_else(|error| error as u64);
+                }
+                return crate::fs::read(name, &mut []).map(|n| n as u64)
+                    .unwrap_or_else(|error| error as u64);
+            }
             let writable = number == SYS_FS_READ;
             if !unsafe { crate::memory::process_user_range_valid(root, buffer_ptr, length, writable) } {
                 return ERR_FAULT as u64;

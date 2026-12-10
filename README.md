@@ -328,3 +328,8 @@ ParagonOS now probes a QEMU VirtIO-MMIO v2 block device, registers sector-based 
 ## 0.7.0 — Persistent VFS
 
 The VFS is backed by the registered VirtIO block device. Files created through the shell are stored on disk and are intended to survive a QEMU reboot. This first format is deliberately bounded (31 root entries, 31-byte names, 512-byte files) and is not yet journaled or crash-consistent. See `docs/PERSISTENT_FILESYSTEM_0.7.0.md`.
+
+
+## 0.7.1 — Shell and filesystem hardening
+
+The EL0 shell now rejects overlong commands, validates command arguments, safely prints arbitrary file bytes, and reports filesystem errors. The filesystem validates on-disk metadata, refuses unsupported or unknown disk formats rather than overwriting them, and enforces mount-state checks. Filesystem syscalls reject oversized requests rather than silently truncating them. See `docs/SHELL_FILESYSTEM_HARDENING_0.7.1.md`.
