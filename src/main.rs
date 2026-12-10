@@ -741,9 +741,12 @@ extern "C" fn task_a() -> ! {
         TASK_A_ITERATIONS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         core::hint::spin_loop();
     }
+    Uart.write_str("[SYNCDBG] Task A observed first preemption; entering BLOCKED state\n");
     // Task 1 will wake task 0 after observing its BLOCKED state.
     scheduler::block_current();
+    Uart.write_str("[SYNCDBG] Task A resumed after wakeup\n");
     TASK_A_RESUMED.store(true, core::sync::atomic::Ordering::Release);
+    Uart.write_str("[SYNCDBG] Task A exiting\n");
     scheduler::exit_current()
 }
 
@@ -758,7 +761,10 @@ extern "C" fn task_b() -> ! {
             && !TASK_A_WAKE_SUCCEEDED.load(core::sync::atomic::Ordering::Acquire)
         {
             if scheduler::wake_task(0) {
+                Uart.write_str("[SYNCDBG] Task B successfully woke Task A\n");
                 TASK_A_WAKE_SUCCEEDED.store(true, core::sync::atomic::Ordering::Release);
+            } else {
+                Uart.write_str("[SYNCDBG] Task B observed Task A BLOCKED but wake_task rejected it\n");
             }
         }
         // The monitor blocks in receive_blocking() first. Send only after its
@@ -894,10 +900,31 @@ extern "C" fn scheduler_monitor() -> ! {
     // Task 0 is the original Task A. Capture its final accounting value
     // BEFORE create_task() can reclaim its Exited slot and reset its counter.
     // No other task creates tasks, so the slot remains stable while we wait.
-    while scheduler::task_state(0) != Some(scheduler::TaskState::Exited)
-        || !TASK_A_WAKE_SUCCEEDED.load(core::sync::atomic::Ordering::Acquire)
-        || !TASK_A_RESUMED.load(core::sync::atomic::Ordering::Acquire)
-    {
+    let mut last_task_a_report = timer::ticks();
+    loop {
+        let task_a_state = scheduler::task_state(0);
+        let task_a_woken = TASK_A_WAKE_SUCCEEDED.load(core::sync::atomic::Ordering::Acquire);
+        let task_a_resumed = TASK_A_RESUMED.load(core::sync::atomic::Ordering::Acquire);
+        if task_a_state == Some(scheduler::TaskState::Exited) && task_a_woken && task_a_resumed {
+            break;
+        }
+        let now = timer::ticks();
+        if now >= last_task_a_report.saturating_add(100) {
+            last_task_a_report = now;
+            uart.write_str("[SYNCDBG] waiting Task A: state=");
+            uart.write_dec(match task_a_state {
+                Some(scheduler::TaskState::Ready) => 0,
+                Some(scheduler::TaskState::Running) => 1,
+                Some(scheduler::TaskState::Blocked) => 2,
+                Some(scheduler::TaskState::Exited) => 3,
+                _ => 4,
+            });
+            uart.write_str(" wake="); uart.write_dec(task_a_woken as usize);
+            uart.write_str(" resumed="); uart.write_dec(task_a_resumed as usize);
+            uart.write_str(" task_ticks="); uart.write_dec(scheduler::task_ticks(0).unwrap_or(0) as usize);
+            uart.write_str(" current="); uart.write_dec(scheduler::current_task_id());
+            uart.write_str("\n");
+        }
         core::hint::spin_loop();
     }
     let task_a_final_ticks = scheduler::task_ticks(0).unwrap_or(0);
