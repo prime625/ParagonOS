@@ -90,6 +90,17 @@ jobs:
           # A persistent raw disk is reused across two QEMU boots below.
           dd if=/dev/zero of=build-output/paragonos-test.img bs=1M count=16 status=none
 
+          # QEMU's direct ELF boot does not populate x0 with an FDT pointer.
+          # Generate the board DTB and load it at RAM_BASE, which boot.s uses
+          # as the explicit fallback handoff address.
+          qemu-system-aarch64 \
+            -machine virt,dumpdtb=build-output/virt.dtb \
+            -cpu cortex-a57 \
+            -m 512M \
+            -display none \
+            -device ramfb
+          test -s build-output/virt.dtb
+
           set +e
           # Feed a deterministic command sequence through the emulated UART.
           long_command=$(printf 'x%.0s' {1..140})
@@ -104,6 +115,7 @@ jobs:
             -device ramfb \
             -drive if=none,file=build-output/paragonos-test.img,format=raw,id=paragon-disk \
             -device virtio-blk-device,drive=paragon-disk \
+            -device loader,file=build-output/virt.dtb,addr=0x40000000,force-raw=on \
             -kernel target/aarch64-unknown-none/release/paragonos \
             > build-output/boot.log 2>&1
 
@@ -289,8 +301,10 @@ jobs:
             -nographic \
             -monitor none \
             -serial stdio \
+            -device ramfb \
             -drive if=none,file=build-output/paragonos-test.img,format=raw,id=paragon-disk \
             -device virtio-blk-device,drive=paragon-disk \
+            -device loader,file=build-output/virt.dtb,addr=0x40000000,force-raw=on \
             -kernel target/aarch64-unknown-none/release/paragonos \
             > build-output/reboot.log 2>&1
           qemu_status=$?

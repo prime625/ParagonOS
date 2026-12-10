@@ -10,9 +10,13 @@
 _start:
     msr daifset, #0xf
 
-    /* QEMU virt passes the flattened device tree address in x0. Preserve it
-       before using x0 to establish the boot stack. */
+    /* Preserve the FDT handoff when supplied by a bootloader. The CI direct-ELF
+       path explicitly loads the generated QEMU virt DTB at RAM_BASE and uses
+       that documented location when QEMU starts the ELF with x0 == 0. */
     mov  x19, x0
+    cbnz x19, 0f
+    movz x19, #0x4000, lsl #16  /* 0x40000000: QEMU virt RAM_BASE */
+0:
 
     adrp x0, boot_stack_top
     add  x0, x0, :lo12:boot_stack_top
