@@ -795,6 +795,18 @@ pub unsafe fn init_identity_map() {
         device_block_descriptor(uart_l2_index * BLOCK_SIZE),
     );
 
+    // QEMU virt exposes VirtIO-MMIO transports in the 0x0A000000 region.
+    // The block driver is first exercised under the bootstrap address space,
+    // then again from EL0 filesystem syscalls while a process TTBR0 is active.
+    // Process roots clone this low-memory map, so this Device mapping must be
+    // present here or a syscall that notifies the VirtIO queue faults at
+    // 0x0A00xxxx with a level-2 translation fault.
+    let virtio_l2_index = 0x0A00_0000usize / BLOCK_SIZE;
+    write_volatile(
+        l2_low.add(virtio_l2_index),
+        device_block_descriptor(virtio_l2_index * BLOCK_SIZE),
+    );
+
     // Map RAM as 2 MiB blocks, except the final block. That final block
     // receives a level-3 table for the 0.0.9 page-permission experiment.
     for index in 0..256 {
