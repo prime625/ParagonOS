@@ -97,7 +97,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     if fs::reboot_marker_present() {
         uart.write_str("[ OK ] Persistent VFS file survived reboot\\n");
     }
-    if graphics::file_manager::filesystem_self_test() {
+    if graphics::file_manager::FileManager::filesystem_self_test() {
         uart.write_str("[ OK ] File manager directory listing and navigation test passed\n");
     } else {
         uart.write_str("[FAIL] File manager filesystem integration test failed\n");
