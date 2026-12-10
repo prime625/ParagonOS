@@ -455,9 +455,12 @@ pub fn render_default(fb: &mut Framebuffer<'_>) -> bool {
     Desktop::new().render(fb)
 }
 
-/// Verify scene composition, pointer hit testing, app launch, and window close.
+/// Verify scene composition, pointer hit testing, app launch, and window controls.
 pub fn self_test() -> bool {
     // Static storage keeps this test independent of the small boot stack.
+    // Keep interaction coordinates in the desktop's native design space: the
+    // tiny test framebuffer is only for rendering, and scaling input through
+    // 64x48 would quantize small title-bar buttons out of their hit regions.
     let pixels = unsafe {
         core::slice::from_raw_parts_mut(
             core::ptr::addr_of_mut!(TEST_PIXELS) as *mut u32,
@@ -481,65 +484,80 @@ pub fn self_test() -> bool {
     {
         return false;
     }
-    let files_x = scale_x(80, fb.width());
-    let files_y = scale_y(190, fb.height());
-    if !desktop.handle_pointer(PointerEvent::press(files_x, files_y), fb.width(), fb.height())
+
+    // Input tests use the 640x480 design coordinate space, independently of
+    // the low-resolution framebuffer used above for the rendering smoke test.
+    let width = DESIGN_WIDTH;
+    let height = DESIGN_HEIGHT;
+    if !desktop.handle_pointer(PointerEvent::press(80, 190), width, height)
         || !desktop.window_visible(AppId::Files)
-        || desktop.active_title() != Some("FILES") {
+        || desktop.active_title() != Some("FILES")
+    {
         return false;
     }
-    let close_x = scale_x(194 + 414 - 25 + 4, fb.width());
-    let close_y = scale_y(98 + 7 + 4, fb.height());
-    if !desktop.handle_pointer(PointerEvent::press(close_x, close_y), fb.width(), fb.height())
-        || desktop.window_visible(AppId::Files) {
+
+    let close_x = 194 + 414 - 25 + 4;
+    let close_y = 98 + 7 + 4;
+    if !desktop.handle_pointer(PointerEvent::press(close_x, close_y), width, height)
+        || desktop.window_visible(AppId::Files)
+    {
         return false;
     }
+
     // The Welcome window's primary action opens Files.
-    if !desktop.handle_pointer(
-        PointerEvent::press(scale_x(230, fb.width()), scale_y(320, fb.height())),
-        fb.width(), fb.height(),
-    ) || !desktop.window_visible(AppId::Files) {
+    if !desktop.handle_pointer(PointerEvent::press(230, 320), width, height)
+        || !desktop.window_visible(AppId::Files)
+    {
         return false;
     }
+
     // Minimize and restore through the dock.
     if !desktop.handle_pointer(
-        PointerEvent::press(scale_x(194 + 414 - 62, fb.width()), scale_y(98 + 15, fb.height())),
-        fb.width(), fb.height(),
-    ) || desktop.window_visible(AppId::Files) {
+        PointerEvent::press(194 + 414 - 62, 98 + 15), width, height,
+    ) || desktop.window_visible(AppId::Files)
+    {
         return false;
     }
-    if !desktop.handle_pointer(
-        PointerEvent::press(scale_x(348, fb.width()), scale_y(454, fb.height())),
-        fb.width(), fb.height(),
-    ) || !desktop.window_visible(AppId::Files) {
+    if !desktop.handle_pointer(PointerEvent::press(348, 454), width, height)
+        || !desktop.window_visible(AppId::Files)
+    {
         return false;
     }
+
     // Drag the active Files window by its title bar.
     let old_x = desktop.windows[1].bounds.x;
     let old_y = desktop.windows[1].bounds.y;
-    if !desktop.handle_pointer(PointerEvent::press(scale_x(old_x + 40, fb.width()), scale_y(old_y + 15, fb.height())), fb.width(), fb.height())
-        || !desktop.pointer_move(scale_x(old_x + 60, fb.width()), scale_y(old_y + 35, fb.height()), fb.width(), fb.height(), true)
-        || desktop.windows[1].bounds.x <= old_x {
+    if !desktop.handle_pointer(PointerEvent::press(old_x + 40, old_y + 15), width, height)
+        || !desktop.pointer_move(old_x + 60, old_y + 35, width, height, true)
+        || desktop.windows[1].bounds.x <= old_x
+    {
         return false;
     }
     desktop.pointer_release();
+
     // Maximize and restore without losing the original window geometry.
     let r = desktop.windows[1].bounds;
-    if !desktop.handle_pointer(PointerEvent::press(scale_x(r.x + r.width - 40, fb.width()), scale_y(r.y + 15, fb.height())), fb.width(), fb.height())
-        || !desktop.windows[1].maximized
-        || !desktop.handle_pointer(PointerEvent::press(scale_x(162 + 470 - 40, fb.width()), scale_y(38 + 15, fb.height())), fb.width(), fb.height())
+    if !desktop.handle_pointer(
+        PointerEvent::press(r.x + r.width - 40, r.y + 15), width, height,
+    ) || !desktop.windows[1].maximized
+        || !desktop.handle_pointer(PointerEvent::press(162 + 470 - 40, 38 + 15), width, height)
         || desktop.windows[1].maximized
-        || desktop.windows[1].bounds != r {
+        || desktop.windows[1].bounds != r
+    {
         return false;
     }
+
     // Resize from the bottom-right grip.
     let r = desktop.windows[1].bounds;
-    if !desktop.handle_pointer(PointerEvent::press(scale_x(r.x + r.width - 7, fb.width()), scale_y(r.y + r.height - 7, fb.height())), fb.width(), fb.height())
-        || !desktop.pointer_move(scale_x(DESIGN_WIDTH - 10, fb.width()), scale_y(420, fb.height()), fb.width(), fb.height(), true)
-        || desktop.windows[1].bounds.width <= r.width {
+    if !desktop.handle_pointer(
+        PointerEvent::press(r.x + r.width - 7, r.y + r.height - 7), width, height,
+    ) || !desktop.pointer_move(DESIGN_WIDTH - 10, 420, width, height, true)
+        || desktop.windows[1].bounds.width <= r.width
+    {
         return false;
     }
     desktop.pointer_release();
-    !desktop.handle_pointer(PointerEvent::press(0, 0), fb.width(), fb.height())
-        && !desktop.handle_pointer(PointerEvent::press(usize::MAX, usize::MAX), fb.width(), fb.height())
+
+    !desktop.handle_pointer(PointerEvent::press(0, 0), width, height)
+        && !desktop.handle_pointer(PointerEvent::press(usize::MAX, usize::MAX), width, height)
 }
