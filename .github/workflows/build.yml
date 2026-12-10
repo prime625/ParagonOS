@@ -93,6 +93,7 @@ jobs:
           # Feed a deterministic command sequence through the emulated UART.
           { sleep 2; for command in help about pid clear services "mkdir documents" "touch hello.txt" "write hello.txt Hello-ParagonOS" "cat hello.txt" ls "rm hello.txt" exit; do printf '%s\n' "$command"; sleep 1; done; } | timeout --signal=TERM --kill-after=2s 35s qemu-system-aarch64 \
             -machine virt \
+            -global virtio-mmio.force-legacy=false \
             -cpu cortex-a57 \
             -m 512M \
             -nographic \
@@ -260,6 +261,7 @@ jobs:
           set +e
           timeout --signal=TERM --kill-after=2s 8s qemu-system-aarch64 \
             -machine virt \
+            -global virtio-mmio.force-legacy=false \
             -cpu cortex-a57 \
             -m 512M \
             -nographic \
