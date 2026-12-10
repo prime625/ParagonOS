@@ -60,6 +60,14 @@ impl<'a> Framebuffer<'a> {
     pub fn stride(&self) -> usize { self.stride }
     pub fn format(&self) -> PixelFormat { self.format }
 
+    /// Return the already-encoded pixel value at a visible coordinate.
+    /// This is intended for display backends copying a completed render target.
+    pub fn encoded_pixel_at(&self, x: usize, y: usize) -> Option<u32> {
+        if x >= self.width || y >= self.height { return None; }
+        let index = y.checked_mul(self.stride)?.checked_add(x)?;
+        self.pixels.get(index).copied()
+    }
+
     fn encode(&self, color: Color) -> u32 {
         match self.format {
             PixelFormat::Xrgb8888 => {

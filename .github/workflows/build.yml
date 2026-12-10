@@ -114,7 +114,7 @@ jobs:
           echo "QEMU observation-window exit status: $qemu_status"
 
           required_markers=(
-            "Version: 0.8.0"
+            "Version: 0.8.1"
             "[ OK ] VirtIO-MMIO block device registered (virtio-blk0)"
             "[ OK ] VirtIO block sector read/write test passed"
             "[ OK ] Persistent disk marker initialized and verified"
@@ -222,6 +222,8 @@ jobs:
             "[ OK ] PL011 UART receive path initialized"
             "[ OK ] Device-driver framework initialized"
             "[ OK ] Software framebuffer foundation self-test passed"
+            "[ OK ] Memory-mapped display driver self-test passed"
+            "[ OK ] Volatile framebuffer writes and software presentation passed"
             "[ OK ] RGB/BGR pixel formats, clipping, stride, and primitives passed"
             "[ OK ] PL011 registered as serial console device"
             "[ OK ] Device registry and driver interface self-test passed"
@@ -335,7 +337,7 @@ jobs:
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-0.8.0
+          name: paragonos-0.8.1
           path: build-output/
           if-no-files-found: error
           retention-days: 14

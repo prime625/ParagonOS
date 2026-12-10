@@ -365,3 +365,16 @@ This is a renderer foundation only. It does not yet discover or configure a
 physical display, map a hardware framebuffer, provide a display driver, or
 show graphics on the QEMU display. Those belong to the subsequent display
 driver milestone.
+
+
+# ParagonOS 0.8.1 — Framebuffer Display Driver
+
+This milestone adds a memory-mapped display backend over a platform-provided
+framebuffer. It validates dimensions, stride, pixel count, and pointer alignment;
+performs volatile pixel/clear writes; and presents a completed software
+framebuffer while preserving scanline padding. The platform must discover the
+framebuffer, map its physical memory, and reserve that range before attaching
+the driver. The current QEMU `virt` direct-kernel boot does not provide a
+framebuffer handoff, so CI validates the driver against test memory rather than
+claiming that pixels have appeared on the QEMU display. Firmware/device-tree
+discovery and live QEMU display output remain follow-up work.
