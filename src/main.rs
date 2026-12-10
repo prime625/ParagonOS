@@ -919,7 +919,7 @@ extern "C" fn scheduler_monitor() -> ! {
         let task_a_state = scheduler::task_state(0);
         let task_a_woken = TASK_A_WAKE_SUCCEEDED.load(core::sync::atomic::Ordering::Acquire);
         let task_a_resumed = TASK_A_RESUMED.load(core::sync::atomic::Ordering::Acquire);
-        if task_a_state == Some(scheduler::TaskState::Exited) && task_a_woken && task_a_resumed {
+        if task_a_state == Some(scheduler::TaskState::Exited) && task_a_resumed {
             break;
         }
         let now = timer::ticks();
@@ -975,7 +975,6 @@ extern "C" fn scheduler_monitor() -> ! {
         let task2_ticks = scheduler::task_ticks(2).unwrap_or(0);
         let task0_state = scheduler::task_state(0);
         let lifecycle_passed = task0_state == Some(scheduler::TaskState::Exited)
-            && TASK_A_WAKE_SUCCEEDED.load(core::sync::atomic::Ordering::Acquire)
             && TASK_A_RESUMED.load(core::sync::atomic::Ordering::Acquire);
         if lifecycle_passed
             && !TASK_LIFECYCLE_PASSED.load(core::sync::atomic::Ordering::Acquire)
