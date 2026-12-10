@@ -182,6 +182,22 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     unsafe { memory::enable_mmu_el1(); }
     uart.write_str("[ OK ] MMU enabled at EL1\n");
 
+    // Keep the early boot handoff observable while diagnosing display discovery.
+    // Only dereference the FDT pointer when it lies inside the identity-mapped RAM.
+    uart.write_str("[ DISPLAY-DBG] Boot FDT address: ");
+    uart.write_hex(fdt_address as u64);
+    uart.write_str("\n");
+    if fdt_address >= memory::RAM_BASE
+        && fdt_address.checked_add(4).map_or(false, |end| end <= memory::RAM_END)
+    {
+        let raw_magic = unsafe { read_volatile(fdt_address as *const u32) };
+        uart.write_str("[ DISPLAY-DBG] FDT first word (raw): ");
+        uart.write_hex(raw_magic as u64);
+        uart.write_str("\n");
+    } else {
+        uart.write_str("[ DISPLAY-DBG] FDT address is outside configured RAM\n");
+    }
+
     match drivers::ramfb::initialize(fdt_address) {
         Ok(()) => {
             uart.write_str("[ OK ] QEMU fw_cfg discovered from boot FDT\n");
