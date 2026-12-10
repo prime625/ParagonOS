@@ -6,6 +6,7 @@
 
 pub mod font;
 pub mod text;
+pub mod desktop;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PixelFormat {

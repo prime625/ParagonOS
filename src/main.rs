@@ -98,7 +98,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.8.3\n");
+    uart.write_str("Version: 0.9.0\n");
     uart.write_str("[ OK ] VirtIO-MMIO block device registered (virtio-blk0)\n");
     uart.write_str("Block capacity (sectors): ");
     uart.write_dec(drivers::virtio_blk::capacity_sectors() as usize);
@@ -123,6 +123,13 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         uart.write_str("[ OK ] Scaled glyphs, multiline layout, and clipped text rendering passed\n");
     } else {
         uart.write_str("[FAIL] Bitmap font and text renderer self-test failed\n");
+        halt();
+    }
+    if graphics::desktop::self_test() {
+        uart.write_str("[ OK ] Initial desktop scene and window compositor self-test passed\n");
+        uart.write_str("[ OK ] Pointer hit-testing and widget dispatch self-test passed\n");
+    } else {
+        uart.write_str("[FAIL] Graphical desktop environment self-test failed\n");
         halt();
     }
     if drivers::display::self_test() {
@@ -209,7 +216,8 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         Ok(()) => {
             uart.write_str("[ OK ] QEMU fw_cfg discovered from boot FDT\n");
             uart.write_str("[ OK ] QEMU ramfb configured through fw_cfg DMA\n");
-            uart.write_str("[ OK ] ParagonOS graphical splash presented to display\n");
+            uart.write_str("[ OK ] ParagonOS graphical desktop presented to display\n");
+            uart.write_str("[ OK ] Initial graphical environment initialized\n");
         }
         Err(error) => {
             uart.write_str("[FAIL] Display discovery/initialization failed: ");

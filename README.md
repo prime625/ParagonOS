@@ -1,3 +1,29 @@
+# ParagonOS 0.9.0 — Initial Graphical Environment
+
+This milestone introduces the first composited ParagonOS desktop scene on the
+QEMU ARM64 `virt` display. It builds on the 0.8.3 bitmap-font and framebuffer
+foundation and includes:
+
+- An allocation-free desktop scene renderer with a wallpaper, top status bar,
+  launcher rail, dock, and desktop identity elements.
+- A fixed-capacity window compositor with active-window ordering, visibility,
+  minimize, and close state.
+- Initial Welcome and Files application surfaces, rendered with the existing
+  bitmap text engine.
+- Pointer-event hit testing and widget dispatch in the UI model, with tests for
+  launching and closing a window.
+- Boot-time integration that presents the desktop through QEMU `ramfb`.
+
+## Scope of this milestone
+
+The desktop is currently a kernel-rendered demonstration environment. Pointer
+events are modeled and tested, but a physical mouse/touch input driver, live
+input polling, user-process-backed applications, persistent desktop settings,
+GPU acceleration, and production-grade window management are not included.
+The current display target remains QEMU `virt` with a 640x480 XRGB8888 ramfb.
+
+---
+
 # ParagonOS 0.1.2 — Process Isolation and Fault-Boundary Foundations
 
 This combined release delivers the planned 0.1.1 and 0.1.2 work in one
