@@ -318,3 +318,8 @@ matching/binding, ioctl configuration ABI, or block/input/display driver yet.
 The PL011 remains the only registered device. Kernel boot diagnostics still
 use the low-level UART helper directly; EL0 console I/O uses the registry.
 
+
+
+## ParagonOS 0.6.0 — Storage Foundation
+
+ParagonOS now probes a QEMU VirtIO-MMIO v2 block device, registers sector-based read/write operations in the device framework, and tests persistence across two QEMU boots using the same raw disk image. The VFS is still RAM-backed in this milestone; mounting a persistent filesystem is a later step. See `docs/STORAGE_0.6.0.md`.

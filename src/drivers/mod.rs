@@ -6,6 +6,7 @@
 //! operations in later milestones.
 
 pub mod uart;
+pub mod virtio_blk;
 
 use core::sync::atomic::{AtomicBool, Ordering};
 
@@ -29,6 +30,8 @@ pub type DeviceId = u32;
 pub struct DeviceOps {
     pub read: Option<fn(&mut [u8]) -> Result<usize, i64>>,
     pub write: Option<fn(&[u8]) -> Result<usize, i64>>,
+    pub read_blocks: Option<fn(u64, &mut [u8]) -> Result<usize, i64>>,
+    pub write_blocks: Option<fn(u64, &[u8]) -> Result<usize, i64>>,
 }
 
 #[derive(Clone, Copy)]
@@ -71,7 +74,8 @@ pub fn register(
     if name.is_empty() || name.len() >= DEVICE_NAME_MAX || class == 0 {
         return Err(-22);
     }
-    if ops.read.is_none() && ops.write.is_none() {
+    if ops.read.is_none() && ops.write.is_none()
+        && ops.read_blocks.is_none() && ops.write_blocks.is_none() {
         return Err(-22);
     }
 
@@ -145,6 +149,20 @@ pub fn device_write(id: DeviceId, input: &[u8]) -> Result<usize, i64> {
     write(input)
 }
 
+/// Read whole sectors from a registered block device.
+pub fn device_read_blocks(id: DeviceId, first_sector: u64, output: &mut [u8]) -> Result<usize, i64> {
+    let device = find_device(id).ok_or(-19)?;
+    let read = device.ops.read_blocks.ok_or(-25)?;
+    read(first_sector, output)
+}
+
+/// Write whole sectors to a registered block device.
+pub fn device_write_blocks(id: DeviceId, first_sector: u64, input: &[u8]) -> Result<usize, i64> {
+    let device = find_device(id).ok_or(-19)?;
+    let write = device.ops.write_blocks.ok_or(-25)?;
+    write(first_sector, input)
+}
+
 fn pl011_read(output: &mut [u8]) -> Result<usize, i64> {
     let uart = uart::Uart;
     let mut count = 0;
@@ -180,9 +198,10 @@ pub fn init() -> Result<DeviceId, i64> {
         DeviceOps {
             read: Some(pl011_read),
             write: Some(pl011_write),
+            read_blocks: None,
+            write_blocks: None,
         },
     )?;
-    finish_registration();
     Ok(id)
 }
 

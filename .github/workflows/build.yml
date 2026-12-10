@@ -86,6 +86,8 @@ jobs:
           set -euo pipefail
 
           mkdir -p build-output
+          # A persistent raw disk is reused across two QEMU boots below.
+          dd if=/dev/zero of=build-output/paragonos-test.img bs=1M count=16 status=none
 
           set +e
           # Feed a deterministic command sequence through the emulated UART.
@@ -96,6 +98,8 @@ jobs:
             -nographic \
             -monitor none \
             -serial stdio \
+            -drive if=none,file=build-output/paragonos-test.img,format=raw,id=paragon-disk \
+            -device virtio-blk-device,drive=paragon-disk \
             -kernel target/aarch64-unknown-none/release/paragonos \
             > build-output/boot.log 2>&1
 
@@ -107,7 +111,10 @@ jobs:
           echo "QEMU observation-window exit status: $qemu_status"
 
           required_markers=(
-            "Version: 0.5.0"
+            "Version: 0.6.0"
+            "[ OK ] VirtIO-MMIO block device registered (virtio-blk0)"
+            "[ OK ] VirtIO block sector read/write test passed"
+            "[ OK ] Persistent disk marker initialized and verified"
             "[ OK ] VFS and RAM filesystem create/read/write/remove test passed"
             "[ OK ] MMU enabled at EL1"
             "[ OK ] Frame allocation test passed"
@@ -246,6 +253,31 @@ jobs:
             fi
           done
 
+      - name: Reboot QEMU and verify persistent storage
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          timeout --signal=TERM --kill-after=2s 8s qemu-system-aarch64 \
+            -machine virt \
+            -cpu cortex-a57 \
+            -m 512M \
+            -nographic \
+            -monitor none \
+            -serial stdio \
+            -drive if=none,file=build-output/paragonos-test.img,format=raw,id=paragon-disk \
+            -device virtio-blk-device,drive=paragon-disk \
+            -kernel target/aarch64-unknown-none/release/paragonos \
+            > build-output/reboot.log 2>&1
+          qemu_status=$?
+          set -e
+          cat build-output/reboot.log
+          echo "QEMU reboot observation-window exit status: $qemu_status"
+          grep -Fq "[ OK ] Persistent disk data survived reboot" build-output/reboot.log || {
+            echo "Persistent storage marker was not found after reboot"
+            exit 1
+          }
+
       # ==========================================
       # STAGE BUILD OUTPUTS
       # ==========================================
@@ -278,7 +310,7 @@ jobs:
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-0.5.0
+          name: paragonos-0.6.0
           path: build-output/
           if-no-files-found: error
           retention-days: 14

@@ -1,6 +1,6 @@
 [package]
 name = "paragonos"
-version = "0.3.2"
+version = "0.6.0"
 edition = "2021"
 publish = false
 build = "build.rs"

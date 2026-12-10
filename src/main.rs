@@ -60,6 +60,24 @@ pub extern "C" fn kernel_main() -> ! {
         uart.write_str("[FAIL] Device registry self-test failed\n");
         halt();
     }
+    let block_device = match drivers::virtio_blk::init() {
+        Ok(id) => id,
+        Err(error) => {
+            uart.write_str("[FAIL] VirtIO block device initialization failed: ");
+            uart.write_dec((-error) as usize);
+            uart.write_str("\n");
+            halt();
+        }
+    };
+    if drivers::get_info(block_device).is_none() {
+        uart.write_str("[FAIL] Registered block device metadata missing\n");
+        halt();
+    }
+    drivers::finish_registration();
+    let disk_test = match drivers::virtio_blk::persistence_self_test() {
+        Ok(persisted) => persisted,
+        Err(_) => { uart.write_str("[FAIL] VirtIO block read/write self-test failed\n"); halt(); }
+    };
     fs::init();
     if fs::self_test() {
         uart.write_str("[ OK ] VFS and RAM filesystem create/read/write/remove test passed\n");
@@ -71,7 +89,17 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.5.0\n");
+    uart.write_str("Version: 0.6.0\n");
+    uart.write_str("[ OK ] VirtIO-MMIO block device registered (virtio-blk0)\n");
+    uart.write_str("Block capacity (sectors): ");
+    uart.write_dec(drivers::virtio_blk::capacity_sectors() as usize);
+    uart.write_str("\n");
+    uart.write_str("[ OK ] VirtIO block sector read/write test passed\n");
+    if disk_test {
+        uart.write_str("[ OK ] Persistent disk data survived reboot\n");
+    } else {
+        uart.write_str("[ OK ] Persistent disk marker initialized and verified\n");
+    }
     uart.write_str("[ OK ] PL011 UART receive path initialized\n");
     uart.write_str("[ OK ] Device-driver framework initialized\n");
     uart.write_str("[ OK ] PL011 registered as serial console device\n");
