@@ -19,6 +19,10 @@ pub const FRAME_SIZE: usize = 4096;
 
 pub const RAM_BASE: usize = 0x4000_0000;
 pub const RAM_END: usize = 0x6000_0000; // Exclusive: 512 MiB total.
+/// QEMU CI loads the generated board FDT into the final 1 MiB of RAM.
+/// Keep this window permanently outside the physical frame allocator.
+pub const BOOT_FDT_BASE: usize = 0x5ff0_0000;
+const ALLOCATABLE_FRAME_COUNT: usize = (BOOT_FDT_BASE - RAM_BASE) / FRAME_SIZE;
 
 const BLOCK_SIZE: usize = 2 * 1024 * 1024;
 const ENTRIES: usize = 512;
@@ -107,6 +111,7 @@ static mut FRAME_BITMAP: [u64; BITMAP_WORDS] = [u64::MAX; BITMAP_WORDS];
 static BITMAP_LOCK: AtomicBool = AtomicBool::new(false);
 static ALLOCATOR_READY: AtomicBool = AtomicBool::new(false);
 static RESERVED_FRAME_COUNT: AtomicUsize = AtomicUsize::new(FRAME_COUNT);
+static FIRST_FREE_FRAME_INDEX: AtomicUsize = AtomicUsize::new(FRAME_COUNT);
 static FREE_FRAME_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -141,7 +146,7 @@ fn align_up(value: usize, alignment: usize) -> Option<usize> {
 ///
 /// Returns false if the kernel end is outside the configured QEMU RAM range.
 pub fn init(kernel_end: usize) -> bool {
-    if kernel_end < RAM_BASE || kernel_end > RAM_END {
+    if kernel_end < RAM_BASE || kernel_end > BOOT_FDT_BASE {
         return false;
     }
 
@@ -165,26 +170,21 @@ pub fn init(kernel_end: usize) -> bool {
             write_volatile(bitmap.add(word_index), u64::MAX);
         }
 
-        // Release only frames wholly beyond the kernel image.
-        let first_free_word = first_free_index / 64;
-        let first_free_bit = first_free_index % 64;
-
-        if first_free_word < BITMAP_WORDS {
-            if first_free_bit == 0 {
-                write_volatile(bitmap.add(first_free_word), 0);
-            } else {
-                let reserved_mask = (1u64 << first_free_bit) - 1;
-                write_volatile(bitmap.add(first_free_word), reserved_mask);
-            }
-
-            for word_index in (first_free_word + 1)..BITMAP_WORDS {
-                write_volatile(bitmap.add(word_index), 0);
-            }
+        // Release only frames beyond the kernel image and below the reserved
+        // boot-FDT window. The bitmap starts fully reserved, so the final 1 MiB
+        // remains unavailable even though it is part of installed RAM.
+        for frame_index in first_free_index..ALLOCATABLE_FRAME_COUNT {
+            let word_index = frame_index / 64;
+            let bit_index = frame_index % 64;
+            let word = core::ptr::read_volatile(bitmap.add(word_index));
+            write_volatile(bitmap.add(word_index), word & !(1u64 << bit_index));
         }
     }
 
-    RESERVED_FRAME_COUNT.store(first_free_index, Ordering::Release);
-    FREE_FRAME_COUNT.store(FRAME_COUNT - first_free_index, Ordering::Release);
+    let free_count = ALLOCATABLE_FRAME_COUNT.saturating_sub(first_free_index);
+    FIRST_FREE_FRAME_INDEX.store(first_free_index, Ordering::Release);
+    RESERVED_FRAME_COUNT.store(FRAME_COUNT - free_count, Ordering::Release);
+    FREE_FRAME_COUNT.store(free_count, Ordering::Release);
     ALLOCATOR_READY.store(true, Ordering::Release);
 
     unlock_bitmap();
@@ -235,12 +235,12 @@ pub fn free_frame(address: usize) -> Result<(), FrameError> {
         return Err(FrameError::Unaligned);
     }
 
-    if address < RAM_BASE || address >= RAM_END {
+    if address < RAM_BASE || address >= BOOT_FDT_BASE {
         return Err(FrameError::OutOfRange);
     }
 
     let frame_index = (address - RAM_BASE) / FRAME_SIZE;
-    if frame_index < RESERVED_FRAME_COUNT.load(Ordering::Acquire) {
+    if frame_index < FIRST_FREE_FRAME_INDEX.load(Ordering::Acquire) {
         return Err(FrameError::Reserved);
     }
 

@@ -15,7 +15,7 @@ _start:
        that documented location when QEMU starts the ELF with x0 == 0. */
     mov  x19, x0
     cbnz x19, 0f
-    movz x19, #0x4000, lsl #16  /* 0x40000000: QEMU virt RAM_BASE */
+    movz x19, #0x5ff0, lsl #16  /* 0x5ff00000: reserved top-of-RAM FDT window */
 0:
 
     adrp x0, boot_stack_top

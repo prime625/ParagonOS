@@ -32,3 +32,14 @@ serial console or redirect serial output separately).
 This milestone targets QEMU's `ramfb` backend. It is not yet a general-purpose
 physical display driver for arbitrary ARM64 boards. Other firmware/display
 handoffs can be added behind the display abstraction in later milestones.
+
+
+### Direct-ELF QEMU boot handoff
+
+QEMU's direct `-kernel` ELF boot path does not provide the board FDT in x0.
+The CI workflow therefore loads the generated `virt` DTB at `0x5ff00000`,
+the final 1 MiB of the configured 512 MiB RAM. The boot entry uses that
+address only when x0 is zero. The physical frame allocator permanently
+reserves this top-of-RAM window, so the DTB cannot be handed out as a frame.
+The DTB address is deliberately separate from the kernel ELF load region
+starting at `0x40080000`.
