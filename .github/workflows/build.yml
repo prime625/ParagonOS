@@ -12,7 +12,8 @@ permissions:
 jobs:
   build-and-smoke-test:
     name: Build and boot-test (AArch64)
-    runs-on: ubuntu-latest
+    # Pin a stable runner image so Ubuntu package repositories remain predictable.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
 
     steps:
