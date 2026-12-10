@@ -14,6 +14,7 @@ mod sync;
 mod object;
 mod syscall;
 mod fs;
+mod graphics;
 
 use arch::aarch64::timer;
 use drivers::uart::Uart;
@@ -97,7 +98,7 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.7.3\n");
+    uart.write_str("Version: 0.8.0\n");
     uart.write_str("[ OK ] VirtIO-MMIO block device registered (virtio-blk0)\n");
     uart.write_str("Block capacity (sectors): ");
     uart.write_dec(drivers::virtio_blk::capacity_sectors() as usize);
@@ -110,6 +111,13 @@ pub extern "C" fn kernel_main() -> ! {
     }
     uart.write_str("[ OK ] PL011 UART receive path initialized\n");
     uart.write_str("[ OK ] Device-driver framework initialized\n");
+    if graphics::self_test() {
+        uart.write_str("[ OK ] Software framebuffer foundation self-test passed\n");
+        uart.write_str("[ OK ] RGB/BGR pixel formats, clipping, stride, and primitives passed\n");
+    } else {
+        uart.write_str("[FAIL] Software framebuffer foundation self-test failed\n");
+        halt();
+    }
     uart.write_str("[ OK ] PL011 registered as serial console device\n");
     uart.write_str("[ OK ] Device registry and driver interface self-test passed\n");
     uart.write_str("--------------------------------\n");

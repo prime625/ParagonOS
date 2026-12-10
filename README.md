@@ -351,3 +351,17 @@ layout on mount, preserving their root entries. Directories are bounded by the
 existing 32-node volume and files remain limited to 512 bytes.
 
 See `docs/FILESYSTEM_DIRECTORIES_0.7.3.md` for the format and limitations.
+
+
+# ParagonOS 0.8.0 — Graphics Foundation
+
+This milestone introduces an allocation-free software framebuffer abstraction
+with checked dimensions, padded scanline stride, RGBX/BGRX 32-bit pixel
+formats, pixel writes, clipped rectangle fills, and integer line drawing. A
+boot-time self-test exercises format encoding, bounds handling, clipping, and
+stride preservation.
+
+This is a renderer foundation only. It does not yet discover or configure a
+physical display, map a hardware framebuffer, provide a display driver, or
+show graphics on the QEMU display. Those belong to the subsequent display
+driver milestone.
