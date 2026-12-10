@@ -98,9 +98,10 @@ jobs:
             -global virtio-mmio.force-legacy=false \
             -cpu cortex-a57 \
             -m 512M \
-            -nographic \
+            -display none \
             -monitor none \
             -serial stdio \
+            -device ramfb \
             -drive if=none,file=build-output/paragonos-test.img,format=raw,id=paragon-disk \
             -device virtio-blk-device,drive=paragon-disk \
             -kernel target/aarch64-unknown-none/release/paragonos \
@@ -114,7 +115,7 @@ jobs:
           echo "QEMU observation-window exit status: $qemu_status"
 
           required_markers=(
-            "Version: 0.8.1"
+            "Version: 0.8.2"
             "[ OK ] VirtIO-MMIO block device registered (virtio-blk0)"
             "[ OK ] VirtIO block sector read/write test passed"
             "[ OK ] Persistent disk marker initialized and verified"
@@ -223,6 +224,9 @@ jobs:
             "[ OK ] Device-driver framework initialized"
             "[ OK ] Software framebuffer foundation self-test passed"
             "[ OK ] Memory-mapped display driver self-test passed"
+            "[ OK ] QEMU fw_cfg discovered from boot FDT"
+            "[ OK ] QEMU ramfb configured through fw_cfg DMA"
+            "[ OK ] ParagonOS graphical splash presented to display"
             "[ OK ] Volatile framebuffer writes and software presentation passed"
             "[ OK ] RGB/BGR pixel formats, clipping, stride, and primitives passed"
             "[ OK ] PL011 registered as serial console device"
@@ -337,7 +341,7 @@ jobs:
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-0.8.1
+          name: paragonos-0.8.2
           path: build-output/
           if-no-files-found: error
           retention-days: 14

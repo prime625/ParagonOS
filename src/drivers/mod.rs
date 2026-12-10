@@ -8,6 +8,7 @@
 pub mod uart;
 pub mod virtio_blk;
 pub mod display;
+pub mod ramfb;
 
 use core::sync::atomic::{AtomicBool, Ordering};
 

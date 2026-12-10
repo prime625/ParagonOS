@@ -98,7 +98,7 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.8.1\n");
+    uart.write_str("Version: 0.8.2\n");
     uart.write_str("[ OK ] VirtIO-MMIO block device registered (virtio-blk0)\n");
     uart.write_str("Block capacity (sectors): ");
     uart.write_dec(drivers::virtio_blk::capacity_sectors() as usize);
@@ -181,6 +181,20 @@ pub extern "C" fn kernel_main() -> ! {
 
     unsafe { memory::enable_mmu_el1(); }
     uart.write_str("[ OK ] MMU enabled at EL1\n");
+
+    match drivers::ramfb::initialize() {
+        Ok(()) => {
+            uart.write_str("[ OK ] QEMU fw_cfg discovered from boot FDT\n");
+            uart.write_str("[ OK ] QEMU ramfb configured through fw_cfg DMA\n");
+            uart.write_str("[ OK ] ParagonOS graphical splash presented to display\n");
+        }
+        Err(error) => {
+            uart.write_str("[FAIL] Display discovery/initialization failed: ");
+            uart.write_dec(error as usize);
+            uart.write_str("\n");
+            halt();
+        }
+    }
 
     // Exercise allocation, deallocation, and reuse while the identity map is active.
     let first = match memory::allocate_frame() {

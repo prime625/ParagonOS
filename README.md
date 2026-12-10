@@ -378,3 +378,11 @@ the driver. The current QEMU `virt` direct-kernel boot does not provide a
 framebuffer handoff, so CI validates the driver against test memory rather than
 claiming that pixels have appeared on the QEMU display. Firmware/device-tree
 discovery and live QEMU display output remain follow-up work.
+
+# ParagonOS 0.8.2 — Display Discovery and First Visible Output
+
+The 0.8.2 display path discovers QEMU `fw_cfg` through the boot FDT, configures
+the `ramfb` device through fw_cfg DMA, and presents a 640x480 XRGB8888 geometric
+ParagonOS splash using the software framebuffer and memory-mapped display
+backend. CI configures the device in headless mode; use a graphical QEMU display
+locally to see the splash. See `docs/DISPLAY_DISCOVERY_0.8.2.md`.
