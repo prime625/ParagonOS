@@ -102,7 +102,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.9.1\n");
+    uart.write_str("Version: 0.9.2\n");
     uart.write_str("[ OK ] VirtIO-MMIO block device registered (virtio-blk0)\n");
     uart.write_str("Block capacity (sectors): ");
     uart.write_dec(drivers::virtio_blk::capacity_sectors() as usize);
@@ -140,6 +140,8 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     if graphics::desktop::self_test() {
         uart.write_str("[ OK ] Initial desktop scene and window compositor self-test passed\n");
         uart.write_str("[ OK ] Pointer hit-testing and widget dispatch self-test passed\n");
+        uart.write_str("[ OK ] Window focus, drag, maximize, minimize, restore, and close self-test passed\n");
+        uart.write_str("[ OK ] Window resizing and pointer capture self-test passed\n");
     } else {
         uart.write_str("[FAIL] Graphical desktop environment self-test failed\n");
         halt();
@@ -1160,6 +1162,7 @@ fn desktop_input_loop() -> ! {
     let mut desktop = Desktop::new();
     let mut cursor_x = 320usize;
     let mut cursor_y = 240usize;
+    let mut left_button_down = false;
     let mut events = [InputEvent::PointerButton { pressed: false }; 16];
     let _ = drivers::ramfb::present_desktop(&desktop, cursor_x, cursor_y);
 
@@ -1188,14 +1191,19 @@ fn desktop_input_loop() -> ! {
                 InputEvent::PointerMove { dx, dy } => {
                     cursor_x = (cursor_x as i32 + dx).clamp(0, 639) as usize;
                     cursor_y = (cursor_y as i32 + dy).clamp(0, 479) as usize;
+                    changed |= desktop.pointer_move(cursor_x, cursor_y, 640, 480, left_button_down);
                     changed = true;
                 }
                 InputEvent::PointerButton { pressed: true } => {
+                    left_button_down = true;
                     changed |= desktop.handle_pointer(
                         PointerEvent::press(cursor_x, cursor_y), 640, 480,
                     );
                 }
-                InputEvent::PointerButton { pressed: false } => {}
+                InputEvent::PointerButton { pressed: false } => {
+                    left_button_down = false;
+                    desktop.pointer_release();
+                }
             }
         }
         if changed {

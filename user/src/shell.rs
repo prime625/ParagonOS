@@ -181,7 +181,7 @@ fn run_command(line: &[u8], cwd: &mut [u8; PATH_CAPACITY], cwd_len: &mut usize) 
     if same(line, b"help") {
         write("Commands: help about pid clear services pwd cd ls mkdir touch write cat rm run exit\r\n[SHELL-TEST] help passed\r\n");
     } else if same(line, b"about") {
-        write("ParagonOS 0.9.1 - Keyboard and mouse input\r\n[SHELL-TEST] about passed\r\n");
+        write("ParagonOS 0.9.2 - Interactive window management\r\n[SHELL-TEST] about passed\r\n");
     } else if same(line, b"pwd") {
         write_bytes(&cwd[..*cwd_len]); write("\r\n[SHELL-TEST] pwd passed\r\n");
     } else if line.starts_with(b"cd ") {

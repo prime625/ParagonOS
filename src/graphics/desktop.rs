@@ -1,8 +1,8 @@
 //! First ParagonOS graphical environment.
 //!
 //! This is an allocation-free software desktop scene and window compositor.
-//! Pointer events can be routed through the UI model; a physical mouse/touch
-//! driver is intentionally a later platform integration step.
+//! Pointer events are routed through the UI model; window movement, resizing,
+//! maximize/restore, focus, minimize, and close are handled without allocation.
 
 use super::{Color, Framebuffer};
 use super::text::{draw_text, TextStyle};
@@ -60,6 +60,8 @@ struct Window {
     app: AppId,
     visible: bool,
     minimized: bool,
+    maximized: bool,
+    restore_bounds: Rect,
 }
 
 const EMPTY_WINDOW: Window = Window {
@@ -68,12 +70,18 @@ const EMPTY_WINDOW: Window = Window {
     app: AppId::Welcome,
     visible: false,
     minimized: false,
+    maximized: false,
+    restore_bounds: Rect::new(0, 0, 0, 0),
 };
 
 /// Fixed-capacity desktop state. No heap allocation is required.
 pub struct Desktop {
     windows: [Window; 2],
     active: usize,
+    dragging: Option<usize>,
+    resizing: Option<usize>,
+    drag_offset_x: usize,
+    drag_offset_y: usize,
 }
 
 impl Desktop {
@@ -86,10 +94,16 @@ impl Desktop {
                     app: AppId::Welcome,
                     visible: true,
                     minimized: false,
+                    maximized: false,
+                    restore_bounds: Rect::new(178, 82, 430, 310),
                 },
                 EMPTY_WINDOW,
             ],
             active: 0,
+            dragging: None,
+            resizing: None,
+            drag_offset_x: 0,
+            drag_offset_y: 0,
         }
     }
 
@@ -122,81 +136,135 @@ impl Desktop {
         }
         self.windows[self.active].visible = false;
         self.windows[self.active].minimized = false;
+        self.dragging = None;
+        self.resizing = None;
         self.select_fallback();
         true
     }
 
     /// Route a pointer press to desktop icons, dock items, and window controls.
-    /// Returns true when a UI element consumed the event.
+    /// Coordinates are framebuffer pixels; layout state remains in 640x480 design units.
     pub fn handle_pointer(&mut self, event: PointerEvent, width: usize, height: usize) -> bool {
         if !event.pressed || width == 0 || height == 0
             || event.x >= width || event.y >= height {
             return false;
         }
+        let px = event.x.saturating_mul(DESIGN_WIDTH) / width;
+        let py = event.y.saturating_mul(DESIGN_HEIGHT) / height;
+        self.dragging = None;
+        self.resizing = None;
 
-        // Launcher tiles. Their design-space coordinates are scaled to the
-        // actual framebuffer so hit testing and rendering share one layout.
         if scaled_rect(Rect::new(28, 164, 112, 54), width, height).contains(event.x, event.y) {
-            self.open_app(AppId::Files);
-            return true;
+            self.open_app(AppId::Files); return true;
         }
         if scaled_rect(Rect::new(28, 94, 112, 54), width, height).contains(event.x, event.y) {
-            self.open_app(AppId::Welcome);
-            return true;
+            self.open_app(AppId::Welcome); return true;
         }
 
-        // Window controls are checked from the front-most window backwards.
-        for index in (0..self.windows.len()).rev() {
+        // Test the visually topmost window first (the active window is rendered last).
+        let order = [self.active, 1usize.saturating_sub(self.active)];
+        for index in order {
             let window = self.windows[index];
             if !window.visible || window.minimized { continue; }
-            let bounds = scaled_rect(window.bounds, width, height);
-            let close = scaled_rect(
-                Rect::new(window.bounds.x + window.bounds.width - 25,
-                    window.bounds.y + 7, 16, 16), width, height);
-            let minimize = scaled_rect(
-                Rect::new(window.bounds.x + window.bounds.width - 48,
-                    window.bounds.y + 7, 16, 16), width, height);
+            let r = window.bounds;
+            let bounds = scaled_rect(r, width, height);
+            let close = scaled_rect(Rect::new(r.x + r.width - 25, r.y + 7, 16, 16), width, height);
+            let maximize = scaled_rect(Rect::new(r.x + r.width - 48, r.y + 7, 16, 16), width, height);
+            let minimize = scaled_rect(Rect::new(r.x + r.width - 70, r.y + 7, 16, 16), width, height);
+            let resize = scaled_rect(Rect::new(r.x + r.width - 13, r.y + r.height - 13, 12, 12), width, height);
+
             if close.contains(event.x, event.y) {
                 self.windows[index].visible = false;
                 self.windows[index].minimized = false;
-                self.select_fallback();
-                return true;
+                self.dragging = None; self.resizing = None;
+                self.select_fallback(); return true;
             }
-            if window.app == AppId::Welcome
-                && scaled_rect(Rect::new(window.bounds.x + 22, window.bounds.y + 222, 142, 34), width, height)
-                    .contains(event.x, event.y)
-            {
-                self.open_app(AppId::Files);
+            if maximize.contains(event.x, event.y) {
+                self.active = index;
+                self.toggle_maximize(index);
                 return true;
             }
             if minimize.contains(event.x, event.y) {
                 self.windows[index].minimized = true;
-                self.select_fallback();
+                self.select_fallback(); return true;
+            }
+            if window.app == AppId::Welcome
+                && scaled_rect(Rect::new(r.x + 22, r.y + 222, 142, 34), width, height)
+                    .contains(event.x, event.y) {
+                self.open_app(AppId::Files); return true;
+            }
+            if resize.contains(event.x, event.y) && !window.maximized {
+                self.active = index;
+                self.resizing = Some(index);
                 return true;
             }
-            let title_bar = scaled_rect(
-                Rect::new(window.bounds.x, window.bounds.y, window.bounds.width, 30),
-                width, height);
+            let title_bar = scaled_rect(Rect::new(r.x, r.y, r.width, 30), width, height);
             if title_bar.contains(event.x, event.y) {
                 self.active = index;
+                self.dragging = Some(index);
+                self.drag_offset_x = px.saturating_sub(r.x);
+                self.drag_offset_y = py.saturating_sub(r.y);
                 return true;
             }
             if bounds.contains(event.x, event.y) {
-                self.active = index;
-                return true;
+                self.active = index; return true;
             }
         }
-
-        // Dock shortcuts restore the corresponding application.
         if scaled_rect(Rect::new(270, 438, 44, 34), width, height).contains(event.x, event.y) {
-            self.open_app(AppId::Welcome);
-            return true;
+            self.open_app(AppId::Welcome); return true;
         }
         if scaled_rect(Rect::new(326, 438, 44, 34), width, height).contains(event.x, event.y) {
-            self.open_app(AppId::Files);
+            self.open_app(AppId::Files); return true;
+        }
+        false
+    }
+
+    /// Update a drag or resize while the left mouse button remains held.
+    pub fn pointer_move(&mut self, x: usize, y: usize, width: usize, height: usize, button_down: bool) -> bool {
+        if !button_down || width == 0 || height == 0 || x >= width || y >= height { return false; }
+        let px = x.saturating_mul(DESIGN_WIDTH) / width;
+        let py = y.saturating_mul(DESIGN_HEIGHT) / height;
+        if let Some(index) = self.dragging {
+            if index >= self.windows.len() || !self.windows[index].visible || self.windows[index].maximized { return false; }
+            let w = self.windows[index].bounds.width;
+            let h = self.windows[index].bounds.height;
+            let max_x = DESIGN_WIDTH.saturating_sub(w).max(160);
+            let max_y = 420usize.saturating_sub(h).max(36);
+            self.windows[index].bounds.x = px.saturating_sub(self.drag_offset_x).clamp(160, max_x);
+            self.windows[index].bounds.y = py.saturating_sub(self.drag_offset_y).clamp(36, max_y);
+            return true;
+        }
+        if let Some(index) = self.resizing {
+            if index >= self.windows.len() || !self.windows[index].visible { return false; }
+            let r = self.windows[index].bounds;
+            let right = px.max(r.x + 260).min(DESIGN_WIDTH.saturating_sub(8));
+            let bottom = py.max(r.y + 180).min(420);
+            self.windows[index].bounds.width = right.saturating_sub(r.x);
+            self.windows[index].bounds.height = bottom.saturating_sub(r.y);
             return true;
         }
         false
+    }
+
+    /// End any in-progress move or resize operation on mouse-button release.
+    pub fn pointer_release(&mut self) {
+        self.dragging = None;
+        self.resizing = None;
+    }
+
+    fn toggle_maximize(&mut self, index: usize) {
+        if index >= self.windows.len() { return; }
+        let window = &mut self.windows[index];
+        if window.maximized {
+            window.bounds = window.restore_bounds;
+            window.maximized = false;
+        } else {
+            window.restore_bounds = window.bounds;
+            window.bounds = Rect::new(162, 38, 470, 382);
+            window.maximized = true;
+        }
+        self.dragging = None;
+        self.resizing = None;
     }
 
     fn open_app(&mut self, app: AppId) {
@@ -208,6 +276,8 @@ impl Desktop {
                 app,
                 visible: true,
                 minimized: false,
+                maximized: false,
+                restore_bounds: Rect::new(194, 98, 414, 294),
             };
         } else {
             self.windows[index].visible = true;
@@ -317,9 +387,13 @@ impl Desktop {
         fill_scaled(fb, Rect::new(r.x + 1, r.y + 1, r.width - 2, 30), panel);
         fill_scaled(fb, Rect::new(r.x + 1, r.y + 31, r.width - 2, r.height - 32), Color { red: 230, green: 237, blue: 246 });
         text_scaled(fb, r.x + 14, r.y + 12, window.title, text, 1);
+        fill_scaled(fb, Rect::new(r.x + r.width - 70, r.y + 7, 16, 16), panel_light);
         fill_scaled(fb, Rect::new(r.x + r.width - 48, r.y + 7, 16, 16), panel_light);
         fill_scaled(fb, Rect::new(r.x + r.width - 25, r.y + 7, 16, 16), Color { red: 205, green: 83, blue: 91 });
-        fill_scaled(fb, Rect::new(r.x + r.width - 44, r.y + 14, 8, 2), muted);
+        fill_scaled(fb, Rect::new(r.x + r.width - 66, r.y + 14, 8, 2), muted);
+        fill_scaled(fb, Rect::new(r.x + r.width - 44, r.y + 11, 8, 8), muted);
+        fill_scaled(fb, Rect::new(r.x + r.width - 42, r.y + 13, 4, 4), panel_light);
+        fill_scaled(fb, Rect::new(r.x + r.width - 8, r.y + r.height - 8, 5, 5), accent);
 
         match window.app {
             AppId::Welcome => {
@@ -429,7 +503,7 @@ pub fn self_test() -> bool {
     }
     // Minimize and restore through the dock.
     if !desktop.handle_pointer(
-        PointerEvent::press(scale_x(194 + 414 - 40, fb.width()), scale_y(98 + 15, fb.height())),
+        PointerEvent::press(scale_x(194 + 414 - 62, fb.width()), scale_y(98 + 15, fb.height())),
         fb.width(), fb.height(),
     ) || desktop.window_visible(AppId::Files) {
         return false;
@@ -440,6 +514,32 @@ pub fn self_test() -> bool {
     ) || !desktop.window_visible(AppId::Files) {
         return false;
     }
+    // Drag the active Files window by its title bar.
+    let old_x = desktop.windows[1].bounds.x;
+    let old_y = desktop.windows[1].bounds.y;
+    if !desktop.handle_pointer(PointerEvent::press(scale_x(old_x + 40, fb.width()), scale_y(old_y + 15, fb.height())), fb.width(), fb.height())
+        || !desktop.pointer_move(scale_x(old_x + 60, fb.width()), scale_y(old_y + 35, fb.height()), fb.width(), fb.height(), true)
+        || desktop.windows[1].bounds.x <= old_x {
+        return false;
+    }
+    desktop.pointer_release();
+    // Maximize and restore without losing the original window geometry.
+    let r = desktop.windows[1].bounds;
+    if !desktop.handle_pointer(PointerEvent::press(scale_x(r.x + r.width - 40, fb.width()), scale_y(r.y + 15, fb.height())), fb.width(), fb.height())
+        || !desktop.windows[1].maximized
+        || !desktop.handle_pointer(PointerEvent::press(scale_x(162 + 470 - 40, fb.width()), scale_y(38 + 15, fb.height())), fb.width(), fb.height())
+        || desktop.windows[1].maximized
+        || desktop.windows[1].bounds != r {
+        return false;
+    }
+    // Resize from the bottom-right grip.
+    let r = desktop.windows[1].bounds;
+    if !desktop.handle_pointer(PointerEvent::press(scale_x(r.x + r.width - 7, fb.width()), scale_y(r.y + r.height - 7, fb.height())), fb.width(), fb.height())
+        || !desktop.pointer_move(scale_x(DESIGN_WIDTH - 10, fb.width()), scale_y(420, fb.height()), fb.width(), fb.height(), true)
+        || desktop.windows[1].bounds.width <= r.width {
+        return false;
+    }
+    desktop.pointer_release();
     !desktop.handle_pointer(PointerEvent::press(0, 0), fb.width(), fb.height())
         && !desktop.handle_pointer(PointerEvent::press(usize::MAX, usize::MAX), fb.width(), fb.height())
 }

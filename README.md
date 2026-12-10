@@ -1,14 +1,27 @@
-# ParagonOS 0.9.1 — Keyboard and Mouse Input
+# ParagonOS 0.9.2 — Interactive Window Management
 
-This milestone adds a real VirtIO input path to the initial ParagonOS desktop.
-It builds on the 0.9.0 desktop scene and adds:
+ParagonOS 0.9.2 extends the initial graphical desktop with interactive window
+management, building on the VirtIO keyboard and mouse input introduced in 0.9.1.
+The desktop supports focusing, dragging, resizing, maximizing/restoring,
+minimizing/restoring from the dock, and closing its built-in windows.
 
-- VirtIO-MMIO discovery and event-queue setup for a keyboard and relative mouse.
-- Polling of VirtIO input events without changing the existing GIC timer IRQ path.
-- Mouse cursor movement and click dispatch to the desktop's existing hit tests.
-- Keyboard shortcuts: F1 opens Welcome, F2 opens Files, Escape closes the active
-  window, arrow keys move the cursor, and Enter activates the item beneath it.
-- A software cursor and framebuffer presentation after desktop interactions.
+The release remains an early, fixed-capacity graphical environment rather than
+a general-purpose desktop application platform.
+
+## 0.9.2 — Interactive window management
+
+This milestone builds on the VirtIO keyboard and mouse support from 0.9.1. The
+desktop now supports focusing windows, dragging them by their title bars,
+resizing from the lower-right grip, maximizing and restoring, minimizing to
+the dock, restoring from the dock, and closing windows. Mouse-button state is
+tracked so drag and resize operations continue while the left button is held.
+The desktop self-test exercises these interactions before the boot test
+reports graphical-environment success.
+
+The current desktop remains a fixed-capacity, kernel-rendered environment with
+two built-in demo windows. This is not yet a general-purpose application
+window manager: there is no arbitrary app surface protocol, text-entry widget
+system, persistent window state, or multi-monitor support.
 
 ## Scope of this milestone
 
