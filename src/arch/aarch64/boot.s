@@ -10,6 +10,10 @@
 _start:
     msr daifset, #0xf
 
+    /* QEMU virt passes the flattened device tree address in x0. Preserve it
+       before using x0 to establish the boot stack. */
+    mov  x19, x0
+
     adrp x0, boot_stack_top
     add  x0, x0, :lo12:boot_stack_top
     mov  sp, x0
@@ -35,6 +39,7 @@ _start:
     b    1b
 
 2:
+    mov  x0, x19
     bl kernel_main
 
 3:

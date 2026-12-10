@@ -48,7 +48,7 @@ fn halt() -> ! {
 }
 
 #[no_mangle]
-pub extern "C" fn kernel_main() -> ! {
+pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     let uart = Uart;
     let console_device = match drivers::init() {
         Ok(id) => id,
@@ -182,7 +182,7 @@ pub extern "C" fn kernel_main() -> ! {
     unsafe { memory::enable_mmu_el1(); }
     uart.write_str("[ OK ] MMU enabled at EL1\n");
 
-    match drivers::ramfb::initialize() {
+    match drivers::ramfb::initialize(fdt_address) {
         Ok(()) => {
             uart.write_str("[ OK ] QEMU fw_cfg discovered from boot FDT\n");
             uart.write_str("[ OK ] QEMU ramfb configured through fw_cfg DMA\n");

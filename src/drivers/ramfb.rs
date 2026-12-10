@@ -10,7 +10,6 @@ use core::ptr::{read_volatile, write_volatile};
 use crate::drivers::display::{DisplayConfig, DisplayDevice};
 use crate::graphics::{Color, Framebuffer, PixelFormat};
 
-const RAM_BASE: usize = 0x4000_0000;
 const FDT_MAGIC: u32 = 0xd00d_feed;
 const FDT_BEGIN_NODE: u32 = 1;
 const FDT_END_NODE: u32 = 2;
@@ -185,8 +184,9 @@ fn draw_splash(pixels: &mut [u32]) -> bool {
 }
 
 /// Discover fw_cfg from the QEMU `virt` FDT, configure ramfb, and present a splash.
-pub fn initialize() -> Result<(), RamfbError> {
-    let base = discover_fw_cfg(RAM_BASE)?;
+pub fn initialize(fdt_address: usize) -> Result<(), RamfbError> {
+    if fdt_address == 0 { return Err(RamfbError::InvalidFdt); }
+    let base = discover_fw_cfg(fdt_address)?;
     if base == 0 || base & 7 != 0 { return Err(RamfbError::FwCfgNotFound); }
     unsafe {
         // The DMA address register returns the QEMU CFG signature when idle.
