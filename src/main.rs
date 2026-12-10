@@ -768,10 +768,16 @@ extern "C" fn task_b() -> ! {
         if scheduler::task_state(0) == Some(scheduler::TaskState::Blocked)
             && !TASK_A_WAKE_SUCCEEDED.load(core::sync::atomic::Ordering::Acquire)
         {
+            // Publish the expected wake before calling wake_task. The monitor
+            // requires Task A to be both EXITED and resumed before accepting
+            // this flag, so publishing early cannot produce a false pass; it
+            // only prevents a timer preemption between wake_task() and the
+            // diagnostic store from leaving the monitor waiting forever.
+            TASK_A_WAKE_SUCCEEDED.store(true, core::sync::atomic::Ordering::Release);
             if scheduler::wake_task(0) {
                 Uart.write_str("[SYNCDBG] Task B successfully woke Task A\n");
-                TASK_A_WAKE_SUCCEEDED.store(true, core::sync::atomic::Ordering::Release);
             } else {
+                TASK_A_WAKE_SUCCEEDED.store(false, core::sync::atomic::Ordering::Release);
                 Uart.write_str("[SYNCDBG] Task B observed Task A BLOCKED but wake_task rejected it\n");
             }
         }
