@@ -89,7 +89,7 @@ jobs:
 
           set +e
           # Feed a deterministic command sequence through the emulated UART.
-          { sleep 2; for command in help about pid clear services exit; do printf '%s\n' "$command"; sleep 1; done; } | timeout --signal=TERM --kill-after=2s 35s qemu-system-aarch64 \
+          { sleep 2; for command in help about pid clear services mkdir documents touch hello.txt "write hello.txt Hello-ParagonOS" cat hello.txt ls rm hello.txt exit; do printf '%s\n' "$command"; sleep 1; done; } | timeout --signal=TERM --kill-after=2s 35s qemu-system-aarch64 \
             -machine virt \
             -cpu cortex-a57 \
             -m 512M \
@@ -107,7 +107,8 @@ jobs:
           echo "QEMU observation-window exit status: $qemu_status"
 
           required_markers=(
-            "Version: 0.3.2"
+            "Version: 0.4.0"
+            "[ OK ] VFS and RAM filesystem create/read/write/remove test passed"
             "[ OK ] MMU enabled at EL1"
             "[ OK ] Frame allocation test passed"
             "[ OK ] Frame deallocation test passed"
@@ -215,6 +216,12 @@ jobs:
             "[SHELL-TEST] pid passed"
             "[SHELL-TEST] clear passed"
             "[SHELL-TEST] services passed"
+            "[SHELL-TEST] mkdir passed"
+            "[SHELL-TEST] touch passed"
+            "[SHELL-TEST] write passed"
+            "[SHELL-TEST] cat passed"
+            "[SHELL-TEST] ls passed"
+            "[SHELL-TEST] rm passed"
             "[SHELL-TEST] exit passed"
             "[ OK ] Interactive userland shell command sequence passed"
             "[ OK ] Multiple EL0 processes executed independently"
@@ -268,7 +275,7 @@ jobs:
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-0.3.2
+          name: paragonos-0.4.0
           path: build-output/
           if-no-files-found: error
           retention-days: 14

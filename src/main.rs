@@ -13,6 +13,7 @@ mod ipc;
 mod sync;
 mod object;
 mod syscall;
+mod fs;
 
 use arch::aarch64::timer;
 use drivers::uart::Uart;
@@ -48,12 +49,18 @@ fn halt() -> ! {
 #[no_mangle]
 pub extern "C" fn kernel_main() -> ! {
     let uart = Uart;
+    fs::init();
+    if fs::self_test() {
+        uart.write_str("[ OK ] VFS and RAM filesystem create/read/write/remove test passed\n");
+    } else {
+        uart.write_str("[FAIL] VFS and RAM filesystem self-test failed\n");
+    }
     uart.write_str("\n================================\n");
     uart.write_str("          PARAGONOS\n");
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.3.2\n");
+    uart.write_str("Version: 0.4.0\n");
     uart.write_str("[ OK ] PL011 UART receive path initialized\n");
     uart.write_str("--------------------------------\n");
     uart.write_str("[ OK ] ARM64 entry point reached\n");

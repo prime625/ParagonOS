@@ -7,6 +7,12 @@ const SYS_EXIT: u64 = 1;
 const SYS_GETPID: u64 = 2;
 const SYS_CONSOLE_WRITE: u64 = 8;
 const SYS_CONSOLE_READ: u64 = 9;
+const SYS_FS_MKDIR: u64 = 10;
+const SYS_FS_CREATE: u64 = 11;
+const SYS_FS_WRITE: u64 = 12;
+const SYS_FS_READ: u64 = 13;
+const SYS_FS_LIST: u64 = 14;
+const SYS_FS_REMOVE: u64 = 15;
 
 #[inline(always)]
 fn syscall0(number: u64) -> u64 {
@@ -67,12 +73,71 @@ fn same(a: &[u8], b: &[u8]) -> bool {
     true
 }
 
+
+#[inline(always)]
+fn syscall4(number: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
+    let result: u64;
+    unsafe {
+        core::arch::asm!("svc #0", inlateout("x0") a0 => result, in("x1") a1,
+            in("x2") a2, in("x3") a3, in("x8") number, options(nostack));
+    }
+    result
+}
+
+fn fs_command(line: &[u8]) -> bool {
+    let split = line.iter().position(|b| *b == b' ');
+    let (command, rest) = match split {
+        Some(i) => (&line[..i], &line[i+1..]),
+        None => (line, &[][..]),
+    };
+    if same(command, b"ls") {
+        let mut output = [0u8; 512];
+        let count = syscall3(SYS_FS_LIST, output.as_mut_ptr() as u64, output.len() as u64, 0) as usize;
+        if count <= output.len() {
+            let text = unsafe { core::str::from_utf8_unchecked(&output[..count]) };
+            write(text);
+            write("[SHELL-TEST] ls passed\r\n");
+        } else { write("ls: error\r\n"); }
+    } else if same(command, b"mkdir") || same(command, b"touch") {
+        let call = if same(command, b"mkdir") { SYS_FS_MKDIR } else { SYS_FS_CREATE };
+        let result = syscall3(call, rest.as_ptr() as u64, rest.len() as u64, 0);
+        if result == 0 {
+            write("OK\r\n");
+            if same(command, b"mkdir") { write("[SHELL-TEST] mkdir passed\r\n"); }
+            else { write("[SHELL-TEST] touch passed\r\n"); }
+        } else { write("filesystem: operation failed\r\n"); }
+    } else if same(command, b"rm") {
+        let result = syscall3(SYS_FS_REMOVE, rest.as_ptr() as u64, rest.len() as u64, 0);
+        if result == 0 { write("OK\r\n[SHELL-TEST] rm passed\r\n"); }
+        else { write("rm: operation failed\r\n"); }
+    } else if same(command, b"write") {
+        let sep = rest.iter().position(|b| *b == b' ');
+        if let Some(i) = sep {
+            let name = &rest[..i];
+            let data = &rest[i+1..];
+            let result = syscall4(SYS_FS_WRITE, name.as_ptr() as u64, name.len() as u64,
+                data.as_ptr() as u64, data.len() as u64);
+            if result == data.len() as u64 { write("OK\r\n[SHELL-TEST] write passed\r\n"); }
+            else { write("write: operation failed\r\n"); }
+        } else { write("Usage: write <file> <text>\r\n"); }
+    } else if same(command, b"cat") {
+        let mut output = [0u8; 512];
+        let count = syscall4(SYS_FS_READ, rest.as_ptr() as u64, rest.len() as u64,
+            output.as_mut_ptr() as u64, output.len() as u64) as usize;
+        if count <= output.len() {
+            let text = unsafe { core::str::from_utf8_unchecked(&output[..count]) };
+            write(text); write("\r\n[SHELL-TEST] cat passed\r\n");
+        } else { write("cat: operation failed\r\n"); }
+    } else { return false; }
+    true
+}
+
 fn run_command(line: &[u8]) -> bool {
     if same(line, b"help") {
-        write("Commands: help about pid clear services exit\r\n");
+        write("Commands: help about pid clear services ls mkdir touch write cat rm exit\r\n");
         write("[SHELL-TEST] help passed\r\n");
     } else if same(line, b"about") {
-        write("ParagonOS 0.3.2 - interactive AArch64 userland shell\r\n");
+        write("ParagonOS 0.4.0 - VFS and RAM filesystem\r\n");
         write("[SHELL-TEST] about passed\r\n");
     } else if same(line, b"pid") {
         let pid = syscall0(SYS_GETPID);
@@ -88,7 +153,7 @@ fn run_command(line: &[u8]) -> bool {
     } else if same(line, b"exit") {
         write("Leaving ParagonOS shell.\r\n[SHELL-TEST] exit passed\r\n");
         return false;
-    } else if !line.is_empty() {
+    } else if !line.is_empty() && !fs_command(line) {
         write("Unknown command. Type help.\r\n");
     }
     true

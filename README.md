@@ -266,3 +266,27 @@ Built-in commands: `help`, `about`, `pid`, `clear`, `services`, and `exit`. The
 GitHub Actions QEMU smoke test feeds a scripted command sequence through the
 serial console and checks the shell's output. This is an early serial shell,
 not yet a VFS-backed command environment or a production terminal subsystem.
+
+
+# ParagonOS 0.4.0 — VFS and RAM Filesystem Foundation
+
+This milestone introduces the first kernel-managed filesystem service.
+
+- A small VFS-facing filesystem module with a RAM-backed implementation.
+- Bounded root directory with fixed-capacity file and directory records.
+- File creation, directory creation, file reads/writes, listing, and removal.
+- EL0 filesystem syscalls validate user address ranges before copying data.
+- The interactive shell exposes `mkdir`, `touch`, `write`, `cat`, `ls`, and `rm`.
+- Boot-time RAM filesystem integrity test exercises create/read/write/remove.
+
+## Current limitations
+
+This is deliberately an initial RAM filesystem, not persistent storage.
+The namespace is currently a single flat root directory; nested paths,
+mount points, file descriptors, permissions, and block-device drivers are
+not implemented yet. File contents are limited to 512 bytes and the filesystem
+has a fixed pool of 32 entries. All contents are lost on reboot.
+
+The next storage milestone can introduce open file descriptions, directory
+hierarchies, a block-device interface, and a persistent QEMU virtio block
+backend. This release does not claim hardware storage support.

@@ -21,6 +21,12 @@ const SYS_SPAWN: u64 = 6;
 const SYS_WAIT: u64 = 7;
 const SYS_CONSOLE_WRITE: u64 = 8;
 const SYS_CONSOLE_READ: u64 = 9;
+const SYS_FS_MKDIR: u64 = 10;
+const SYS_FS_CREATE: u64 = 11;
+const SYS_FS_WRITE: u64 = 12;
+const SYS_FS_READ: u64 = 13;
+const SYS_FS_LIST: u64 = 14;
+const SYS_FS_REMOVE: u64 = 15;
 const ERR_NO_PROCESS: i64 = -3; // ESRCH
 const ERR_INVALID: i64 = -22; // EINVAL
 const PING_RESULT: u64 = 0x5041_5241;
@@ -442,6 +448,71 @@ fn dispatch_console_call(
     }
 }
 
+
+fn dispatch_fs_call(pid: crate::process::ProcessId, frame: &InterruptContext) -> u64 {
+    const MAX_PATH: usize = 31;
+    const MAX_DATA: usize = 512;
+    const ERR_FAULT: i64 = -14;
+    let root = match crate::process::address_space_root(pid) {
+        Some(root) => root,
+        None => return ERR_NO_PROCESS as u64,
+    };
+    let number = frame.x[8];
+    let path_ptr = frame.x[0] as usize;
+    let path_len = frame.x[1] as usize;
+    if number == SYS_FS_LIST {
+        let out_ptr = path_ptr;
+        let capacity = path_len.min(MAX_DATA);
+        if capacity == 0 { return 0; }
+        if !unsafe { crate::memory::process_user_range_valid(root, out_ptr, capacity, true) } {
+            return ERR_FAULT as u64;
+        }
+        let mut buffer = [0u8; MAX_DATA];
+        return match crate::fs::list(&mut buffer[..capacity]) {
+            Ok(count) => {
+                for i in 0..count { unsafe { core::ptr::write_volatile((out_ptr+i) as *mut u8, buffer[i]); } }
+                count as u64
+            },
+            Err(e) => e as u64,
+        };
+    }
+    if path_len == 0 || path_len > MAX_PATH ||
+        !unsafe { crate::memory::process_user_range_valid(root, path_ptr, path_len, false) } {
+        return ERR_FAULT as u64;
+    }
+    let mut path = [0u8; MAX_PATH];
+    for i in 0..path_len { path[i] = unsafe { core::ptr::read_volatile((path_ptr+i) as *const u8) }; }
+    let name = &path[..path_len];
+    match number {
+        SYS_FS_MKDIR => crate::fs::create(name, true).map(|_| 0).unwrap_or_else(|e| e) as u64,
+        SYS_FS_CREATE => crate::fs::create(name, false).map(|_| 0).unwrap_or_else(|e| e) as u64,
+        SYS_FS_REMOVE => crate::fs::remove(name).map(|_| 0).unwrap_or_else(|e| e) as u64,
+        SYS_FS_WRITE | SYS_FS_READ => {
+            let buffer_ptr = frame.x[2] as usize;
+            let length = (frame.x[3] as usize).min(MAX_DATA);
+            if length == 0 { return 0; }
+            let writable = number == SYS_FS_READ;
+            if !unsafe { crate::memory::process_user_range_valid(root, buffer_ptr, length, writable) } {
+                return ERR_FAULT as u64;
+            }
+            let mut buffer = [0u8; MAX_DATA];
+            if number == SYS_FS_WRITE {
+                for i in 0..length { buffer[i] = unsafe { core::ptr::read_volatile((buffer_ptr+i) as *const u8) }; }
+                crate::fs::write(name, &buffer[..length]).map(|n| n as u64).unwrap_or_else(|e| e as u64)
+            } else {
+                match crate::fs::read(name, &mut buffer[..length]) {
+                    Ok(count) => {
+                        for i in 0..count { unsafe { core::ptr::write_volatile((buffer_ptr+i) as *mut u8, buffer[i]); } }
+                        count as u64
+                    },
+                    Err(e) => e as u64,
+                }
+            }
+        },
+        _ => (-38i64) as u64,
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn sync_handler(context: *mut InterruptContext) -> *mut InterruptContext {
     if context.is_null() {
@@ -486,6 +557,12 @@ pub extern "C" fn sync_handler(context: *mut InterruptContext) -> *mut Interrupt
                     None => ERR_NO_PROCESS as u64,
                 };
                 frame.x[0] = result;
+            }
+            SYS_FS_MKDIR | SYS_FS_CREATE | SYS_FS_WRITE | SYS_FS_READ | SYS_FS_LIST | SYS_FS_REMOVE => {
+                frame.x[0] = match crate::scheduler::current_process_id() {
+                    Some(pid) => dispatch_fs_call(pid, frame),
+                    None => ERR_NO_PROCESS as u64,
+                };
             }
             SYS_EXIT => {
                 USER_TEST_OK.store(frame.x[0] == 1, Ordering::Release);
