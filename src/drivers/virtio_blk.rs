@@ -5,7 +5,7 @@
 use core::hint::spin_loop;
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, Ordering};
-use super::{self, DeviceOps, DeviceId, CLASS_BLOCK, FLAG_READABLE, FLAG_WRITABLE};
+use super::{DeviceOps, DeviceId, CLASS_BLOCK, FLAG_READABLE, FLAG_WRITABLE};
 
 const MMIO_BASE: usize = 0x0A00_0000;
 const MMIO_STRIDE: usize = 0x200;
@@ -51,6 +51,7 @@ impl Descriptor { const EMPTY: Self = Self { addr: 0, len: 0, flags: 0, next: 0 
 #[repr(C)]
 struct Available { flags: u16, idx: u16, ring: [u16; QUEUE_SIZE], used_event: u16 }
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct UsedElement { id: u32, len: u32 }
 #[repr(C)]
 struct Used { flags: u16, idx: u16, ring: [UsedElement; QUEUE_SIZE], avail_event: u16 }
