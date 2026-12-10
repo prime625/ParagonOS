@@ -6,6 +6,7 @@ fn main() {
         ("PARAGON_INIT_ELF", "init.elf"),
         ("PARAGON_SERVICE_ELF", "service.elf"),
         ("PARAGON_SHELL_ELF", "shell.elf"),
+        ("PARAGON_HELLO_ELF", "hello.elf"),
     ] {
         println!("cargo:rerun-if-env-changed={key}");
         let source = PathBuf::from(

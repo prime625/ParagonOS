@@ -5,6 +5,8 @@ use core::panic::PanicInfo;
 
 const SYS_EXIT: u64 = 1;
 const SYS_GETPID: u64 = 2;
+const SYS_SPAWN: u64 = 6;
+const SYS_WAIT: u64 = 7;
 const SYS_CONSOLE_WRITE: u64 = 8;
 const SYS_CONSOLE_READ: u64 = 9;
 const SYS_FS_MKDIR: u64 = 10;
@@ -151,10 +153,10 @@ fn fs_command(line: &[u8]) -> bool {
 
 fn run_command(line: &[u8]) -> bool {
     if same(line, b"help") {
-        write("Commands: help about pid clear services ls mkdir touch write cat rm exit\r\n");
+        write("Commands: help about pid clear services ls mkdir touch write cat rm run exit\r\n");
         write("[SHELL-TEST] help passed\r\n");
     } else if same(line, b"about") {
-        write("ParagonOS 0.7.1 - Shell and filesystem hardening\r\n");
+        write("ParagonOS 0.7.2 - Userland program launching\r\n");
         write("[SHELL-TEST] about passed\r\n");
     } else if same(line, b"pid") {
         write("Shell PID: ");
@@ -164,6 +166,25 @@ fn run_command(line: &[u8]) -> bool {
         write("\x1b[2J\x1b[H[SHELL-TEST] clear passed\r\n");
     } else if same(line, b"services") {
         write("paragon-service: completed successfully\r\n[SHELL-TEST] services passed\r\n");
+    } else if line.starts_with(b"run ") {
+        let target = &line[4..];
+        if target != b"hello" {
+            write("Usage: run hello\r\n");
+        } else {
+            let child = syscall1(SYS_SPAWN, 3);
+            if is_error(child) || child == 0 || child > u32::MAX as u64 {
+                write("run: could not launch program\r\n");
+            } else {
+                let status = syscall1(SYS_WAIT, child);
+                if !is_error(status) && status == 0 {
+                    write("Program exited with status 0.\r\n[SHELL-TEST] run hello passed\r\n");
+                } else {
+                    write("run: program failed (status ");
+                    write_decimal(status);
+                    write(")\r\n");
+                }
+            }
+        }
     } else if same(line, b"exit") {
         write("Leaving ParagonOS shell.\r\n[SHELL-TEST] exit passed\r\n");
         return false;

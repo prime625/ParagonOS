@@ -28,3 +28,7 @@ path = "src/service.rs"
 [[bin]]
 name = "paragon-shell"
 path = "src/shell.rs"
+
+[[bin]]
+name = "paragon-hello"
+path = "src/hello.rs"

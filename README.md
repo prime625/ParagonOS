@@ -333,3 +333,8 @@ The VFS is backed by the registered VirtIO block device. Files created through t
 ## 0.7.1 — Shell and filesystem hardening
 
 The EL0 shell now rejects overlong commands, validates command arguments, safely prints arbitrary file bytes, and reports filesystem errors. The filesystem validates on-disk metadata, refuses unsupported or unknown disk formats rather than overwriting them, and enforces mount-state checks. Filesystem syscalls reject oversized requests rather than silently truncating them. See `docs/SHELL_FILESYSTEM_HARDENING_0.7.1.md`.
+
+
+## 0.7.2 — Userland program launching
+
+Adds a separately compiled EL0 `paragon-hello` application to the built-in executable registry. The shell can launch it with `run hello`; the kernel creates a child process with a private address space and stack, then the shell waits for its exit and reports the status. This is the first complete userland launch path. Arbitrary ELF loading from persistent files is not included yet: the current filesystem stores at most 512 bytes per file, so this milestone uses a kernel-embedded executable registry. See `docs/USERLAND_PROGRAM_LAUNCHING_0.7.2.md`.

@@ -73,6 +73,7 @@ jobs:
           PARAGON_INIT_ELF: target-user/aarch64-unknown-none/release/paragon-init
           PARAGON_SERVICE_ELF: target-user/aarch64-unknown-none/release/paragon-service
           PARAGON_SHELL_ELF: target-user/aarch64-unknown-none/release/paragon-shell
+          PARAGON_HELLO_ELF: target-user/aarch64-unknown-none/release/paragon-hello
         run: |
           cargo build --release --target aarch64-unknown-none
 
@@ -92,7 +93,7 @@ jobs:
           set +e
           # Feed a deterministic command sequence through the emulated UART.
           long_command=$(printf 'x%.0s' {1..140})
-          { sleep 2; for command in help about pid clear services "mkdir documents" "touch hello.txt" "touch hello.txt" "touch ../bad" "write hello.txt Hello-ParagonOS" "cat hello.txt" ls "rm hello.txt" "touch empty.txt" "write empty.txt " "cat empty.txt" "rm empty.txt" "touch reboot.txt" "write reboot.txt Persistent-ParagonOS" "$long_command" help exit; do printf '%s\n' "$command"; sleep 1; done; } | timeout --signal=TERM --kill-after=2s 35s qemu-system-aarch64 \
+          { sleep 2; for command in help about pid clear services "mkdir documents" "touch hello.txt" "touch hello.txt" "touch ../bad" "write hello.txt Hello-ParagonOS" "cat hello.txt" ls "rm hello.txt" "touch empty.txt" "write empty.txt " "cat empty.txt" "rm empty.txt" "touch reboot.txt" "write reboot.txt Persistent-ParagonOS" run\ hello "$long_command" help exit; do printf '%s\n' "$command"; sleep 1; done; } | timeout --signal=TERM --kill-after=2s 35s qemu-system-aarch64 \
             -machine virt \
             -global virtio-mmio.force-legacy=false \
             -cpu cortex-a57 \
@@ -229,6 +230,8 @@ jobs:
             "[SHELL-TEST] pid passed"
             "[SHELL-TEST] clear passed"
             "[SHELL-TEST] services passed"
+            "Hello from an independent ParagonOS program!"
+            "[SHELL-TEST] run hello passed"
             "[SHELL-TEST] mkdir passed"
             "[SHELL-TEST] touch passed"
             "[SHELL-TEST] duplicate name rejected"

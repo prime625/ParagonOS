@@ -41,6 +41,7 @@ static USER_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/user_program.
 static INIT_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/init.elf"));
 static SERVICE_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/service.elf"));
 static SHELL_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shell.elf"));
+static HELLO_ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/hello.elf"));
 static INIT_PROCESS_PID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 static INIT_PROCESS_EXITED: AtomicBool = AtomicBool::new(false);
 static SERVICE_PROCESS_PID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
@@ -263,6 +264,10 @@ fn spawn_embedded_shell(parent: crate::process::ProcessId) -> Result<crate::proc
     spawn_embedded_image(parent, SHELL_ELF, 0)
 }
 
+fn spawn_embedded_hello(parent: crate::process::ProcessId) -> Result<crate::process::ProcessId, i64> {
+    spawn_embedded_image(parent, HELLO_ELF, 0)
+}
+
 /// Service lifecycle results used by the kernel's boot regression gate.
 pub fn service_process_reaped() -> bool {
     SERVICE_PROCESS_REAPED.load(Ordering::Acquire)
@@ -369,6 +374,10 @@ fn dispatch_process_call(pid: crate::process::ProcessId, number: u64, arg0: u64)
                     Ok(child) => child.0 as u64,
                     Err(error) => error as u64,
                 },
+                3 => match spawn_embedded_hello(pid) {
+                    Ok(child) => child.0 as u64,
+                    Err(error) => error as u64,
+                },
                 _ => ERR_INVALID as u64,
             }
         },
@@ -397,7 +406,7 @@ pub fn process_syscall_self_test(root_a: usize, root_b: usize) -> bool {
     let rejects_zero_pid = dispatch_process_call(parent, SYS_WAIT_STATUS, 0) == ERR_INVALID as u64;
     let rejects_wide_pid = dispatch_process_call(parent, SYS_WAIT_STATUS, u32::MAX as u64 + 1) == ERR_INVALID as u64;
     let rejects_non_child = dispatch_process_call(child, SYS_WAIT_STATUS, parent.0 as u64) == ERR_NO_PROCESS as u64;
-    let rejects_unknown_image = dispatch_process_call(parent, SYS_SPAWN, 3) == ERR_INVALID as u64;
+    let rejects_unknown_image = dispatch_process_call(parent, SYS_SPAWN, 4) == ERR_INVALID as u64;
     let cleanup = process::reap(child).is_ok();
     let _ = process::exit(parent, 0);
     let parent_cleanup = process::reap(parent).is_ok();
