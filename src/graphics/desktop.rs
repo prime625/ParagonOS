@@ -656,8 +656,9 @@ pub fn self_test() -> bool {
     desktop.pointer_release();
 
     SELF_TEST_STAGE.store(10, Ordering::Release);
-    let passed = passed
-        && !desktop.handle_pointer(PointerEvent::press(usize::MAX, usize::MAX), width, height);
+    let passed = !desktop.handle_pointer(
+        PointerEvent::press(usize::MAX, usize::MAX), width, height,
+    );
     if passed { SELF_TEST_STAGE.store(0, Ordering::Release); }
     passed
 }
