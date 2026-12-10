@@ -1,3 +1,5 @@
+.arch armv8-a+simd
+
 /*
  * AArch64 EL1 exception vectors.
  * Every vector slot is exactly 128 bytes and the table is 2 KiB aligned.
