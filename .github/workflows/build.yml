@@ -93,7 +93,7 @@ jobs:
           set +e
           # Feed a deterministic command sequence through the emulated UART.
           long_command=$(printf 'x%.0s' {1..140})
-          { sleep 2; for command in help about pid clear services "mkdir documents" "touch hello.txt" "touch hello.txt" "touch ../bad" "write hello.txt Hello-ParagonOS" "cat hello.txt" ls "rm hello.txt" "touch empty.txt" "write empty.txt " "cat empty.txt" "rm empty.txt" "touch reboot.txt" "write reboot.txt Persistent-ParagonOS" run\ hello "$long_command" help exit; do printf '%s\n' "$command"; sleep 1; done; } | timeout --signal=TERM --kill-after=2s 35s qemu-system-aarch64 \
+          { sleep 2; for command in help about pid clear services "mkdir documents" "mkdir documents/projects" "touch documents/projects/hello.txt" "write documents/projects/hello.txt Nested-ParagonOS" "touch documents/projects/persist.txt" "write documents/projects/persist.txt Nested-Persistent" "ls documents" "cd documents" pwd "ls projects" "cd projects" "cat hello.txt" "cd .." pwd "cd /" "mkdir emptydir" "rm emptydir" "rm documents/projects" "touch bad@name" "touch hello.txt" "touch hello.txt" "write hello.txt Hello-ParagonOS" "cat hello.txt" ls "rm hello.txt" "touch empty.txt" "write empty.txt " "cat empty.txt" "rm empty.txt" "touch reboot.txt" "write reboot.txt Persistent-ParagonOS" run\ hello "$long_command" help exit; do printf '%s\n' "$command"; sleep 1; done; } | timeout --signal=TERM --kill-after=2s 50s qemu-system-aarch64 \
             -machine virt \
             -global virtio-mmio.force-legacy=false \
             -cpu cortex-a57 \
@@ -114,7 +114,7 @@ jobs:
           echo "QEMU observation-window exit status: $qemu_status"
 
           required_markers=(
-            "Version: 0.7.2"
+            "Version: 0.7.3"
             "[ OK ] VirtIO-MMIO block device registered (virtio-blk0)"
             "[ OK ] VirtIO block sector read/write test passed"
             "[ OK ] Persistent disk marker initialized and verified"
@@ -233,6 +233,9 @@ jobs:
             "Hello from an independent ParagonOS program!"
             "[SHELL-TEST] run hello passed"
             "[SHELL-TEST] mkdir passed"
+            "[SHELL-TEST] cd passed"
+            "[SHELL-TEST] pwd passed"
+            "[SHELL-TEST] non-empty directory protected"
             "[SHELL-TEST] touch passed"
             "[SHELL-TEST] duplicate name rejected"
             "[SHELL-TEST] invalid path rejected"
@@ -330,7 +333,7 @@ jobs:
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-0.7.2
+          name: paragonos-0.7.3
           path: build-output/
           if-no-files-found: error
           retention-days: 14

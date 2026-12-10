@@ -1,4 +1,4 @@
-//! AArch64 EL0 system-call boundary for ParagonOS 0.3.2.
+//! AArch64 EL0 system-call boundary for ParagonOS 0.7.3.
 //! SYS_WAIT now blocks atomically until a child exits.
 //!
 //! ABI: x8 = syscall number, x0 = argument/result, SVC #0.
@@ -470,7 +470,7 @@ fn dispatch_console_call(
 
 
 fn dispatch_fs_call(pid: crate::process::ProcessId, frame: &InterruptContext) -> u64 {
-    const MAX_PATH: usize = 31;
+    const MAX_PATH: usize = 127;
     const MAX_DATA: usize = 512;
     const ERR_FAULT: i64 = -14;
     let root = match crate::process::address_space_root(pid) {
@@ -480,23 +480,6 @@ fn dispatch_fs_call(pid: crate::process::ProcessId, frame: &InterruptContext) ->
     let number = frame.x[8];
     let path_ptr = frame.x[0] as usize;
     let path_len = frame.x[1] as usize;
-    if number == SYS_FS_LIST {
-        let out_ptr = path_ptr;
-        if path_len > MAX_DATA { return ERR_INVALID as u64; }
-        let capacity = path_len;
-        if capacity == 0 { return 0; }
-        if !unsafe { crate::memory::process_user_range_valid(root, out_ptr, capacity, true) } {
-            return ERR_FAULT as u64;
-        }
-        let mut buffer = [0u8; MAX_DATA];
-        return match crate::fs::list(&mut buffer[..capacity]) {
-            Ok(count) => {
-                for i in 0..count { unsafe { core::ptr::write_volatile((out_ptr+i) as *mut u8, buffer[i]); } }
-                count as u64
-            },
-            Err(e) => e as u64,
-        };
-    }
     if path_len == 0 || path_len > MAX_PATH { return ERR_INVALID as u64; }
     if !unsafe { crate::memory::process_user_range_valid(root, path_ptr, path_len, false) } {
         return ERR_FAULT as u64;
@@ -504,6 +487,23 @@ fn dispatch_fs_call(pid: crate::process::ProcessId, frame: &InterruptContext) ->
     let mut path = [0u8; MAX_PATH];
     for i in 0..path_len { path[i] = unsafe { core::ptr::read_volatile((path_ptr+i) as *const u8) }; }
     let name = &path[..path_len];
+    if number == SYS_FS_LIST {
+        let out_ptr = frame.x[2] as usize;
+        let capacity = frame.x[3] as usize;
+        if capacity > MAX_DATA { return ERR_INVALID as u64; }
+        if capacity == 0 { return 0; }
+        if !unsafe { crate::memory::process_user_range_valid(root, out_ptr, capacity, true) } {
+            return ERR_FAULT as u64;
+        }
+        let mut buffer = [0u8; MAX_DATA];
+        return match crate::fs::list(name, &mut buffer[..capacity]) {
+            Ok(count) => {
+                for i in 0..count { unsafe { core::ptr::write_volatile((out_ptr+i) as *mut u8, buffer[i]); } }
+                count as u64
+            },
+            Err(e) => e as u64,
+        };
+    }
     match number {
         SYS_FS_MKDIR => crate::fs::create(name, true).map(|_| 0).unwrap_or_else(|e| e) as u64,
         SYS_FS_CREATE => crate::fs::create(name, false).map(|_| 0).unwrap_or_else(|e| e) as u64,

@@ -338,3 +338,16 @@ The EL0 shell now rejects overlong commands, validates command arguments, safely
 ## 0.7.2 — Userland program launching
 
 Adds a separately compiled EL0 `paragon-hello` application to the built-in executable registry. The shell can launch it with `run hello`; the kernel creates a child process with a private address space and stack, then the shell waits for its exit and reports the status. This is the first complete userland launch path. Arbitrary ELF loading from persistent files is not included yet: the current filesystem stores at most 512 bytes per file, so this milestone uses a kernel-embedded executable registry. See `docs/USERLAND_PROGRAM_LAUNCHING_0.7.2.md`.
+
+
+## 0.7.3 — Filesystem directories and navigation
+
+ParagonFS now stores parent-directory relationships and supports nested paths,
+directory-aware listing, empty-directory removal, and persistent directory
+metadata. The shell adds `cd` and `pwd`; `ls` accepts an optional directory,
+and file commands accept paths relative to the current directory or absolute
+paths. Existing 0.7.2 flat-root volumes are migrated to the version-2 metadata
+layout on mount, preserving their root entries. Directories are bounded by the
+existing 32-node volume and files remain limited to 512 bytes.
+
+See `docs/FILESYSTEM_DIRECTORIES_0.7.3.md` for the format and limitations.
