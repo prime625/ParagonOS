@@ -102,7 +102,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.9.3\n");
+    uart.write_str("Version: 0.9.4\n");
     uart.write_str("[ OK ] VirtIO-MMIO block device registered (virtio-blk0)\n");
     uart.write_str("Block capacity (sectors): ");
     uart.write_dec(drivers::virtio_blk::capacity_sectors() as usize);
@@ -149,6 +149,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         uart.write_str("[ OK ] Window focus, drag, maximize, minimize, restore, and close self-test passed\n");
         uart.write_str("[ OK ] Window resizing and pointer capture self-test passed\n");
         uart.write_str("[ OK ] Animated window open, close, minimize, maximize, and restore passed\n");
+        uart.write_str("[ OK ] Application launcher keyboard toggle and selection self-test passed\n");
     } else {
         uart.write_str("[FAIL] Graphical desktop environment self-test failed; stage=");
         uart.write_dec(graphics::desktop::self_test_stage());

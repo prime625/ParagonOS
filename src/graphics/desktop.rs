@@ -98,6 +98,7 @@ pub struct Desktop {
     active: usize,
     dragging: Option<usize>,
     resizing: Option<usize>,
+    launcher_open: bool,
     drag_offset_x: usize,
     drag_offset_y: usize,
 }
@@ -122,6 +123,7 @@ impl Desktop {
             active: 0,
             dragging: None,
             resizing: None,
+            launcher_open: false,
             drag_offset_x: 0,
             drag_offset_y: 0,
         }
@@ -144,6 +146,8 @@ impl Desktop {
         match code {
             59 => { self.open_app(AppId::Welcome); true }
             60 => { self.open_app(AppId::Files); true }
+            62 => { self.launcher_open = !self.launcher_open; true }
+            1 if self.launcher_open => { self.launcher_open = false; true }
             1 => self.close_active(),
             _ => false,
         }
@@ -173,6 +177,24 @@ impl Desktop {
         let px = event.x.saturating_mul(DESIGN_WIDTH) / width;
         let py = event.y.saturating_mul(DESIGN_HEIGHT) / height;
         self.dragging = None;
+        if self.launcher_open {
+            if scaled_rect(Rect::new(198, 164, 244, 48), width, height).contains(event.x, event.y) {
+                self.launcher_open = false;
+                self.open_app(AppId::Welcome);
+                return true;
+            }
+            if scaled_rect(Rect::new(198, 226, 244, 48), width, height).contains(event.x, event.y) {
+                self.launcher_open = false;
+                self.open_app(AppId::Files);
+                return true;
+            }
+            self.launcher_open = false;
+            return true;
+        }
+        if scaled_rect(Rect::new(8, 3, 118, 23), width, height).contains(event.x, event.y) {
+            self.launcher_open = true;
+            return true;
+        }
         self.resizing = None;
 
         if scaled_rect(Rect::new(28, 164, 112, 54), width, height).contains(event.x, event.y) {
@@ -406,7 +428,9 @@ impl Desktop {
 
         fill_scaled(fb, Rect::new(0, 0, DESIGN_WIDTH, 30), Color { red: 12, green: 20, blue: 34 });
         fill_scaled(fb, Rect::new(0, 29, DESIGN_WIDTH, 1), accent);
-        text_scaled(fb, 16, 10, "PARAGONOS", text, 1);
+        fill_scaled(fb, Rect::new(8, 3, 118, 23), panel_light);
+        fill_scaled(fb, Rect::new(8, 3, 3, 23), accent);
+        text_scaled(fb, 16, 10, "PARAGONOS  +", text, 1);
         text_scaled(fb, 472, 10, "ADAPTIVE IDENTITY", muted, 1);
 
         // Launcher rail and app shortcuts.
@@ -431,6 +455,19 @@ impl Desktop {
             if index != self.active { self.render_window(fb, index, panel, panel_light, text, muted, accent); }
         }
         self.render_window(fb, self.active, panel, panel_light, text, muted, accent);
+
+        // Application launcher overlay. It is intentionally rendered last so
+        // it remains readable above every application window.
+        if self.launcher_open {
+            fill_scaled(fb, Rect::new(0, 30, DESIGN_WIDTH, 450), Color { red: 5, green: 10, blue: 19 });
+            fill_scaled(fb, Rect::new(170, 78, 300, 300), Color { red: 20, green: 34, blue: 55 });
+            fill_scaled(fb, Rect::new(170, 78, 300, 3), accent);
+            text_scaled(fb, 198, 104, "APPLICATIONS", text, 2);
+            text_scaled(fb, 198, 140, "CHOOSE WHERE TO GO", muted, 1);
+            draw_app_tile(fb, Rect::new(198, 164, 244, 48), "WELCOME", accent, text);
+            draw_app_tile(fb, Rect::new(198, 226, 244, 48), "FILES", Color { red: 105, green: 139, blue: 232 }, text);
+            text_scaled(fb, 198, 326, "F4 OR ESC TO CLOSE", muted, 1);
+        }
 
         // Bottom dock.
         fill_scaled(fb, Rect::new(244, 432, 152, 42), Color { red: 15, green: 25, blue: 42 });
@@ -572,7 +609,22 @@ pub fn self_test() -> bool {
     }
 
     SELF_TEST_STAGE.store(4, Ordering::Release);
-    // Launcher click and animated close.
+    // Keyboard launcher toggle, app selection, and Escape dismissal.
+    let mut launcher = Desktop::new();
+    if !launcher.handle_key(62, true) || !launcher.launcher_open
+        || !launcher.render(&mut fb)
+        || !launcher.handle_pointer(PointerEvent::press(240, 250), width, height)
+        || launcher.launcher_open
+        || launcher.active_title() != Some("FILES")
+        || !finish_test_transition(&mut launcher, 300)
+        || !launcher.handle_key(62, true) || !launcher.handle_key(1, true)
+        || launcher.launcher_open
+    {
+        return false;
+    }
+
+    SELF_TEST_STAGE.store(5, Ordering::Release);
+    // Launcher rail click and animated close.
     let mut pointer = Desktop::new();
     if !pointer.handle_pointer(PointerEvent::press(80, 190), width, height)
         || !finish_test_transition(&mut pointer, 300)

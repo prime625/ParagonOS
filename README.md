@@ -1,14 +1,16 @@
-# ParagonOS 0.9.3 — Animation and Transition Engine
+# ParagonOS 0.9.4 — Desktop Shell & Application Launcher
 
-ParagonOS 0.9.3 adds an allocation-free animation engine with reusable scalar
-and rectangle tweens, easing curves, and timer-driven desktop transitions.
-Window opening, closing, minimizing, maximizing, and restoring now animate
-instead of changing geometry instantaneously. The engine is designed for reuse
-by future panels, notifications, controls, and touch-first interfaces.
+ParagonOS 0.9.4 builds on the animation engine and interactive desktop with an
+initial application-launcher surface. The launcher can be opened from the
+ParagonOS top-bar control or with F4, dismissed with Escape, and used to launch
+the built-in Welcome and Files demo windows. The launcher is rendered above
+application windows and uses the existing framebuffer, text, and animation
+foundations without heap allocation.
 
-The 0.9.3 release builds on the 0.9.2 interactive desktop and the 0.9.1
-VirtIO keyboard and mouse support. The desktop remains an early, fixed-capacity
-graphical environment rather than a general-purpose application platform.
+This is the first desktop-shell milestone, not yet a general-purpose app
+platform. The launcher currently exposes the two built-in demo applications;
+independent user applications, persistent launcher preferences, search, and a
+full settings surface remain future work.
 
 ## 0.9.2 — Interactive window management
 
@@ -432,3 +434,10 @@ uppercase rendering, scaling, line breaks, optional cell backgrounds, and
 text measurement. The QEMU ramfb boot splash now uses the renderer for its
 ParagonOS title and status text. This is an early boot typography layer, not
 yet a full Unicode font stack or windowing/text-layout system.
+
+## 0.9.4 — Desktop shell & launcher
+
+The top bar opens an application launcher overlay. F4 toggles it and Escape
+dismisses it. Selecting Welcome or Files opens the corresponding built-in
+window. The boot self-test covers launcher visibility, rendering, keyboard
+toggle, pointer selection, and dismissal.
