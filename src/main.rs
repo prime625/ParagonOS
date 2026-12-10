@@ -97,12 +97,18 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     if fs::reboot_marker_present() {
         uart.write_str("[ OK ] Persistent VFS file survived reboot\\n");
     }
+    if graphics::file_manager::filesystem_self_test() {
+        uart.write_str("[ OK ] File manager directory listing and navigation test passed\n");
+    } else {
+        uart.write_str("[FAIL] File manager filesystem integration test failed\n");
+        halt();
+    }
     uart.write_str("\n================================\n");
     uart.write_str("          PARAGONOS\n");
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.9.4\n");
+    uart.write_str("Version: 0.9.5\n");
     uart.write_str("[ OK ] VirtIO-MMIO block device registered (virtio-blk0)\n");
     uart.write_str("Block capacity (sectors): ");
     uart.write_dec(drivers::virtio_blk::capacity_sectors() as usize);
@@ -150,6 +156,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         uart.write_str("[ OK ] Window resizing and pointer capture self-test passed\n");
         uart.write_str("[ OK ] Animated window open, close, minimize, maximize, and restore passed\n");
         uart.write_str("[ OK ] Application launcher keyboard toggle and selection self-test passed\n");
+        uart.write_str("[ OK ] Filesystem-backed file manager model self-test passed\n");
     } else {
         uart.write_str("[FAIL] Graphical desktop environment self-test failed; stage=");
         uart.write_dec(graphics::desktop::self_test_stage());
@@ -1183,8 +1190,9 @@ fn desktop_input_loop() -> ! {
         for event in events.iter().take(count) {
             match *event {
                 InputEvent::Key { code, pressed } => {
-                    if desktop.handle_key(code, pressed) { changed = true; }
-                    if pressed {
+                    let handled = desktop.handle_key(code, pressed);
+                    if handled { changed = true; }
+                    if pressed && !handled {
                         match code {
                             103 => { cursor_y = cursor_y.saturating_sub(8); changed = true; }
                             108 => { cursor_y = (cursor_y + 8).min(479); changed = true; }

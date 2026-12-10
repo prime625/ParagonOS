@@ -1,15 +1,13 @@
-# ParagonOS 0.9.4 — Desktop Shell & Application Launcher
+# ParagonOS 0.9.5 — Filesystem-backed File Manager
 
-ParagonOS 0.9.4 builds on the animation engine and interactive desktop with an
-initial application-launcher surface. The launcher can be opened from the
-ParagonOS top-bar control or with F4, dismissed with Escape, and used to launch
-the built-in Welcome and Files demo windows. The launcher is rendered above
-application windows and uses the existing framebuffer, text, and animation
-foundations without heap allocation.
+ParagonOS 0.9.5 builds on the desktop shell and application launcher with a
+filesystem-backed Files application. The file manager lists real entries from
+the persistent ParagonFS volume, navigates directories, supports keyboard and
+mouse selection, and previews text files using bounded buffers without heap
+allocation.
 
-This is the first desktop-shell milestone, not yet a general-purpose app
-platform. The launcher currently exposes the two built-in demo applications;
-independent user applications, persistent launcher preferences, search, and a
+This is an early file-manager milestone, not yet a full desktop file utility.
+Create, rename, copy, move, and delete controls, richer file metadata, and a
 full settings surface remain future work.
 
 ## 0.9.2 — Interactive window management
@@ -441,3 +439,15 @@ The top bar opens an application launcher overlay. F4 toggles it and Escape
 dismisses it. Selecting Welcome or Files opens the corresponding built-in
 window. The boot self-test covers launcher visibility, rendering, keyboard
 toggle, pointer selection, and dismissal.
+
+
+## 0.9.5 — Filesystem-backed file manager
+
+The Files window now reads directory entries from the persistent ParagonFS
+volume rather than displaying placeholder content. It supports directory
+navigation, parent-directory navigation, keyboard selection, and bounded text
+previews for files. Use the Up/Down arrows to select an entry, Enter to open
+a directory or preview a file, and Backspace to move to the parent directory.
+Clicking a directory enters it; clicking a file selects and previews it. The
+file manager uses fixed-capacity buffers and the existing filesystem API; it
+does not allocate memory.

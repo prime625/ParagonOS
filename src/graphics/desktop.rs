@@ -7,6 +7,7 @@
 use super::{Color, Framebuffer};
 use super::animation::{Easing, RectTween};
 use super::text::{draw_text, TextStyle};
+use super::file_manager::FileManager;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 const DESIGN_WIDTH: usize = 640;
@@ -101,6 +102,7 @@ pub struct Desktop {
     launcher_open: bool,
     drag_offset_x: usize,
     drag_offset_y: usize,
+    files: FileManager,
 }
 
 impl Desktop {
@@ -126,6 +128,7 @@ impl Desktop {
             launcher_open: false,
             drag_offset_x: 0,
             drag_offset_y: 0,
+            files: FileManager::new(),
         }
     }
 
@@ -143,11 +146,27 @@ impl Desktop {
     /// and Escape closes the active window. Key-up events are ignored.
     pub fn handle_key(&mut self, code: u16, pressed: bool) -> bool {
         if !pressed { return false; }
+        if self.launcher_open {
+            return match code {
+                62 => { self.launcher_open = false; true }
+                1 => { self.launcher_open = false; true }
+                _ => false,
+            };
+        }
+        if self.active < self.windows.len() && self.windows[self.active].app == AppId::Files
+            && self.windows[self.active].visible && !self.windows[self.active].minimized {
+            match code {
+                103 => { self.files.move_selection(-1); return true; }
+                108 => { self.files.move_selection(1); return true; }
+                28 => { return self.files.activate_selected(); }
+                14 => { return self.files.go_parent(); }
+                _ => {}
+            }
+        }
         match code {
             59 => { self.open_app(AppId::Welcome); true }
             60 => { self.open_app(AppId::Files); true }
-            62 => { self.launcher_open = !self.launcher_open; true }
-            1 if self.launcher_open => { self.launcher_open = false; true }
+            62 => { self.launcher_open = true; true }
             1 => self.close_active(),
             _ => false,
         }
@@ -215,6 +234,17 @@ impl Desktop {
             let maximize = scaled_rect(Rect::new(r.x + r.width - 48, r.y + 7, 16, 16), width, height);
             let minimize = scaled_rect(Rect::new(r.x + r.width - 70, r.y + 7, 16, 16), width, height);
             let resize = scaled_rect(Rect::new(r.x + r.width - 13, r.y + r.height - 13, 12, 12), width, height);
+
+            if window.app == AppId::Files && bounds.contains(event.x, event.y) {
+                let local_x = px.saturating_sub(r.x);
+                let local_y = py.saturating_sub(r.y);
+                if local_y >= 113 && local_y < 113 + 7 * 22 && local_x >= 14 && local_x < 208 {
+                    let row = (local_y - 113) / 22;
+                    self.active = index;
+                    let _ = self.files.activate_entry(self.files.visible_index(row));
+                    return true;
+                }
+            }
 
             if close.contains(event.x, event.y) {
                 self.begin_transition(index, Rect::new(300, 400, 100, 64), 190,
@@ -387,6 +417,7 @@ impl Desktop {
             self.begin_transition(index, target, 280, Easing::EaseOutBack, Completion::None);
         }
         self.active = index;
+        if app == AppId::Files { self.files.refresh(); }
     }
 
 
@@ -515,19 +546,45 @@ impl Desktop {
                 fill_scaled(fb, Rect::new(r.x + 22, r.y + 222, 142, 34), accent);
                 text_scaled(fb, r.x + 37, r.y + 235, "EXPLORE FILES", Color::WHITE, 1);
             }
-            AppId::Files => {
-                text_scaled(fb, r.x + 22, r.y + 55, "PLACES", Color { red: 28, green: 45, blue: 68 }, 1);
-                text_scaled(fb, r.x + 22, r.y + 82, "HOME", Color { red: 45, green: 65, blue: 90 }, 1);
-                text_scaled(fb, r.x + 22, r.y + 105, "DOCUMENTS", Color { red: 45, green: 65, blue: 90 }, 1);
-                text_scaled(fb, r.x + 22, r.y + 128, "DOWNLOADS", Color { red: 45, green: 65, blue: 90 }, 1);
-                fill_scaled(fb, Rect::new(r.x + 138, r.y + 48, 1, r.height - 65), Color { red: 194, green: 207, blue: 223 });
-                text_scaled(fb, r.x + 158, r.y + 55, "FILESYSTEM", Color { red: 28, green: 45, blue: 68 }, 1);
-                fill_scaled(fb, Rect::new(r.x + 158, r.y + 83, 210, 34), Color { red: 214, green: 225, blue: 239 });
-                text_scaled(fb, r.x + 172, r.y + 96, "DOCUMENTS", Color { red: 45, green: 65, blue: 90 }, 1);
-                fill_scaled(fb, Rect::new(r.x + 158, r.y + 128, 210, 34), Color { red: 214, green: 225, blue: 239 });
-                text_scaled(fb, r.x + 172, r.y + 141, "PERSISTENT STORAGE", Color { red: 45, green: 65, blue: 90 }, 1);
+            AppId::Files => self.render_file_manager(fb, r),
+        }
+    }
+
+    fn render_file_manager(&self, fb: &mut Framebuffer<'_>, r: Rect) {
+        let ink = Color { red: 28, green: 45, blue: 68 };
+        let muted = Color { red: 83, green: 105, blue: 132 };
+        let line = Color { red: 194, green: 207, blue: 223 };
+        let row_bg = Color { red: 214, green: 225, blue: 239 };
+        text_scaled(fb, r.x + 16, r.y + 48, "LOCATION", muted, 1);
+        fill_scaled(fb, Rect::new(r.x + 14, r.y + 64, 382, 22), row_bg);
+        let path = self.files.path_text();
+        text_scaled(fb, r.x + 22, r.y + 72, path, ink, 1);
+        fill_scaled(fb, Rect::new(r.x + 210, r.y + 92, 1, r.height.saturating_sub(105)), line);
+        text_scaled(fb, r.x + 16, r.y + 96, "NAME", muted, 1);
+        text_scaled(fb, r.x + 226, r.y + 96, "PREVIEW", muted, 1);
+        let count = self.files.entry_count().min(7);
+        for row in 0..count {
+            let index = self.files.visible_index(row);
+            let y = r.y + 116 + row * 22;
+            if index == self.files.selected() {
+                fill_scaled(fb, Rect::new(r.x + 14, y - 3, 188, 19), row_bg);
+            }
+            if let Some(entry) = self.files.entry(index) {
+                let label = core::str::from_utf8(entry).unwrap_or("?");
+                text_scaled(fb, r.x + 22, y, label, ink, 1);
             }
         }
+        if count == 0 {
+            text_scaled(fb, r.x + 22, r.y + 122, "EMPTY FOLDER", muted, 1);
+        }
+        if let Some(preview) = self.files.preview_text() {
+            for (line_index, line_text) in preview.lines().take(5).enumerate() {
+                text_scaled(fb, r.x + 226, r.y + 122 + line_index * 20, line_text, ink, 1);
+            }
+        } else {
+            text_scaled(fb, r.x + 226, r.y + 122, "SELECT A FILE", muted, 1);
+        }
+        text_scaled(fb, r.x + 16, r.y + r.height - 24, self.files.status(), muted, 1);
     }
 }
 
@@ -574,6 +631,7 @@ fn finish_test_transition(desktop: &mut Desktop, elapsed_ms: u32) -> bool {
 /// transition cannot invalidate a later, unrelated input assertion.
 pub fn self_test() -> bool {
     SELF_TEST_STAGE.store(1, Ordering::Release);
+    if !FileManager::self_test() { return false; }
     // Static storage keeps this test independent of the small boot stack.
     let pixels = unsafe {
         core::slice::from_raw_parts_mut(

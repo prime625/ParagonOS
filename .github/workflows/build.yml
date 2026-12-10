@@ -130,7 +130,7 @@ jobs:
           echo "QEMU observation-window exit status: $qemu_status"
 
           required_markers=(
-            "Version: 0.9.4"
+            "Version: 0.9.5"
             "[ OK ] VirtIO keyboard event queue initialized"
             "[ OK ] VirtIO relative mouse event queue initialized"
             "[ OK ] Keyboard, mouse, and normalized input event self-test passed"
@@ -144,6 +144,7 @@ jobs:
             "[ OK ] Window resizing and pointer capture self-test passed"
             "[ OK ] Animated window open, close, minimize, maximize, and restore passed"
             "[ OK ] Application launcher keyboard toggle and selection self-test passed"
+            "[ OK ] Filesystem-backed file manager model self-test passed"
             "[ OK ] ParagonOS graphical desktop presented to display"
             "[ OK ] Initial graphical environment initialized"
             "[ OK ] VirtIO-MMIO block device registered (virtio-blk0)"
@@ -151,6 +152,7 @@ jobs:
             "[ OK ] Persistent disk marker initialized and verified"
             "[ OK ] Persistent VFS mounted from virtio-blk0"
             "[ OK ] Persistent VFS create/read/write/remove test passed"
+            "[ OK ] File manager directory listing and navigation test passed"
             "[ OK ] MMU enabled at EL1"
             "[ OK ] Frame allocation test passed"
             "[ OK ] Frame deallocation test passed"
@@ -374,7 +376,7 @@ jobs:
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-0.9.4
+          name: paragonos-0.9.5
           path: build-output/
           if-no-files-found: error
           retention-days: 14

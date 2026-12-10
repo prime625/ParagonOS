@@ -8,6 +8,7 @@ pub mod font;
 pub mod text;
 pub mod desktop;
 pub mod animation;
+pub mod file_manager;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PixelFormat {
