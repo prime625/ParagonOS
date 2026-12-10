@@ -344,6 +344,14 @@ impl Desktop {
             AppId::Welcome => Rect::new(178, 82, 430, 310),
             AppId::Files => Rect::new(194, 98, 414, 294),
         };
+        // The unused second slot starts as EMPTY_WINDOW. Assign its identity
+        // whenever an app is opened so visibility checks, titles, and later
+        // lifecycle operations refer to the actual application.
+        self.windows[index].app = app;
+        self.windows[index].title = match app {
+            AppId::Welcome => "WELCOME TO PARAGONOS",
+            AppId::Files => "FILES",
+        };
         if !self.windows[index].visible || self.windows[index].minimized
             || self.windows[index].transition.is_some() {
             if self.windows[index].restore_bounds.width < 260 {
