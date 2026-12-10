@@ -137,11 +137,18 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         uart.write_str("[FAIL] Bitmap font and text renderer self-test failed\n");
         halt();
     }
+    if graphics::animation::self_test() {
+        uart.write_str("[ OK ] Animation tween, easing, spring, color, geometry, and timeline self-tests passed\n");
+    } else {
+        uart.write_str("[FAIL] Animation engine self-test failed\n");
+        halt();
+    }
     if graphics::desktop::self_test() {
         uart.write_str("[ OK ] Initial desktop scene and window compositor self-test passed\n");
         uart.write_str("[ OK ] Pointer hit-testing and widget dispatch self-test passed\n");
         uart.write_str("[ OK ] Window focus, drag, maximize, minimize, restore, and close self-test passed\n");
         uart.write_str("[ OK ] Window resizing and pointer capture self-test passed\n");
+        uart.write_str("[ OK ] Animated window open, close, minimize, maximize, and restore passed\n");
     } else {
         uart.write_str("[FAIL] Graphical desktop environment self-test failed\n");
         halt();
@@ -1164,6 +1171,7 @@ fn desktop_input_loop() -> ! {
     let mut cursor_y = 240usize;
     let mut left_button_down = false;
     let mut events = [InputEvent::PointerButton { pressed: false }; 16];
+    let mut last_animation_tick = timer::ticks();
     let _ = drivers::ramfb::present_desktop(&desktop, cursor_x, cursor_y);
 
     loop {
@@ -1205,6 +1213,12 @@ fn desktop_input_loop() -> ! {
                     desktop.pointer_release();
                 }
             }
+        }
+        let now = timer::ticks();
+        let elapsed_ticks = now.wrapping_sub(last_animation_tick).min(5) as u32;
+        last_animation_tick = now;
+        if desktop.advance_animations(elapsed_ticks.saturating_mul(10)) {
+            changed = true;
         }
         if changed {
             let _ = drivers::ramfb::present_desktop(&desktop, cursor_x, cursor_y);

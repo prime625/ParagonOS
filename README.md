@@ -1,12 +1,14 @@
-# ParagonOS 0.9.2 — Interactive Window Management
+# ParagonOS 0.9.3 — Animation and Transition Engine
 
-ParagonOS 0.9.2 extends the initial graphical desktop with interactive window
-management, building on the VirtIO keyboard and mouse input introduced in 0.9.1.
-The desktop supports focusing, dragging, resizing, maximizing/restoring,
-minimizing/restoring from the dock, and closing its built-in windows.
+ParagonOS 0.9.3 adds an allocation-free animation engine with reusable scalar
+and rectangle tweens, easing curves, and timer-driven desktop transitions.
+Window opening, closing, minimizing, maximizing, and restoring now animate
+instead of changing geometry instantaneously. The engine is designed for reuse
+by future panels, notifications, controls, and touch-first interfaces.
 
-The release remains an early, fixed-capacity graphical environment rather than
-a general-purpose desktop application platform.
+The 0.9.3 release builds on the 0.9.2 interactive desktop and the 0.9.1
+VirtIO keyboard and mouse support. The desktop remains an early, fixed-capacity
+graphical environment rather than a general-purpose application platform.
 
 ## 0.9.2 — Interactive window management
 

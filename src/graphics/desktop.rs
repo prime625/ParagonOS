@@ -5,6 +5,7 @@
 //! maximize/restore, focus, minimize, and close are handled without allocation.
 
 use super::{Color, Framebuffer};
+use super::animation::{Easing, RectTween};
 use super::text::{draw_text, TextStyle};
 
 const DESIGN_WIDTH: usize = 640;
@@ -62,6 +63,13 @@ struct Window {
     minimized: bool,
     maximized: bool,
     restore_bounds: Rect,
+    transition: Option<RectTween>,
+    completion: Completion,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Completion {
+    None, Hide, Minimize, Maximize, Restore,
 }
 
 const EMPTY_WINDOW: Window = Window {
@@ -72,6 +80,8 @@ const EMPTY_WINDOW: Window = Window {
     minimized: false,
     maximized: false,
     restore_bounds: Rect::new(0, 0, 0, 0),
+    transition: None,
+    completion: Completion::None,
 };
 
 /// Fixed-capacity desktop state. No heap allocation is required.
@@ -96,6 +106,8 @@ impl Desktop {
                     minimized: false,
                     maximized: false,
                     restore_bounds: Rect::new(178, 82, 430, 310),
+                    transition: None,
+                    completion: Completion::None,
                 },
                 EMPTY_WINDOW,
             ],
@@ -134,11 +146,12 @@ impl Desktop {
         if !self.windows[self.active].visible || self.windows[self.active].minimized {
             return false;
         }
-        self.windows[self.active].visible = false;
-        self.windows[self.active].minimized = false;
+        let index = self.active;
+        let target = Rect::new(300, 400, 100, 64);
+        self.begin_transition(index, target, 190, Easing::EaseInCubic, Completion::Hide);
         self.dragging = None;
         self.resizing = None;
-        self.select_fallback();
+        self.select_other_or(index);
         true
     }
 
@@ -174,10 +187,10 @@ impl Desktop {
             let resize = scaled_rect(Rect::new(r.x + r.width - 13, r.y + r.height - 13, 12, 12), width, height);
 
             if close.contains(event.x, event.y) {
-                self.windows[index].visible = false;
-                self.windows[index].minimized = false;
+                self.begin_transition(index, Rect::new(300, 400, 100, 64), 190,
+                    Easing::EaseInCubic, Completion::Hide);
                 self.dragging = None; self.resizing = None;
-                self.select_fallback(); return true;
+                self.select_other_or(index); return true;
             }
             if maximize.contains(event.x, event.y) {
                 self.active = index;
@@ -185,21 +198,22 @@ impl Desktop {
                 return true;
             }
             if minimize.contains(event.x, event.y) {
-                self.windows[index].minimized = true;
-                self.select_fallback(); return true;
+                self.begin_transition(index, Rect::new(300, 400, 100, 64), 240,
+                    Easing::EaseInOutCubic, Completion::Minimize);
+                self.select_other_or(index); return true;
             }
             if window.app == AppId::Welcome
                 && scaled_rect(Rect::new(r.x + 22, r.y + 222, 142, 34), width, height)
                     .contains(event.x, event.y) {
                 self.open_app(AppId::Files); return true;
             }
-            if resize.contains(event.x, event.y) && !window.maximized {
+            if resize.contains(event.x, event.y) && !window.maximized && window.transition.is_none() {
                 self.active = index;
                 self.resizing = Some(index);
                 return true;
             }
             let title_bar = scaled_rect(Rect::new(r.x, r.y, r.width, 30), width, height);
-            if title_bar.contains(event.x, event.y) {
+            if title_bar.contains(event.x, event.y) && window.transition.is_none() {
                 self.active = index;
                 self.dragging = Some(index);
                 self.drag_offset_x = px.saturating_sub(r.x);
@@ -253,48 +267,90 @@ impl Desktop {
     }
 
     fn toggle_maximize(&mut self, index: usize) {
-        if index >= self.windows.len() { return; }
-        let window = &mut self.windows[index];
+        if index >= self.windows.len() || self.windows[index].transition.is_some() { return; }
+        let window = self.windows[index];
         if window.maximized {
-            window.bounds = window.restore_bounds;
-            window.maximized = false;
+            self.begin_transition(index, window.restore_bounds, 300, Easing::Spring, Completion::Restore);
         } else {
-            window.restore_bounds = window.bounds;
-            window.bounds = Rect::new(162, 38, 470, 382);
-            window.maximized = true;
+            self.windows[index].restore_bounds = window.bounds;
+            self.begin_transition(index, Rect::new(162, 38, 470, 382), 340,
+                Easing::EaseOutBack, Completion::Maximize);
         }
-        self.dragging = None;
-        self.resizing = None;
+    }
+
+    fn begin_transition(&mut self, index: usize, target: Rect, duration_ms: u32,
+        easing: Easing, completion: Completion) {
+        if index >= self.windows.len() { return; }
+        let from = self.windows[index].bounds;
+        self.windows[index].transition = Some(RectTween::new(from, target, duration_ms, easing));
+        self.windows[index].completion = completion;
+    }
+
+    fn select_other_or(&mut self, excluded: usize) {
+        if let Some(index) = self.windows.iter().enumerate()
+            .find(|(index, window)| *index != excluded && window.visible && !window.minimized)
+            .map(|(index, _)| index) {
+            self.active = index;
+        } else {
+            self.active = excluded;
+        }
+    }
+
+    /// Advance every active window transition by elapsed wall-clock time.
+    /// Returns true when a frame needs to be presented.
+    pub fn advance_animations(&mut self, delta_ms: u32) -> bool {
+        if delta_ms == 0 { return false; }
+        let mut changed = false;
+        for index in 0..self.windows.len() {
+            let Some(mut transition) = self.windows[index].transition else { continue; };
+            self.windows[index].bounds = transition.advance(delta_ms);
+            self.windows[index].transition = Some(transition);
+            changed = true;
+            if transition.is_finished() {
+                self.windows[index].bounds = transition.target();
+                self.windows[index].transition = None;
+                let completion = self.windows[index].completion;
+                self.windows[index].completion = Completion::None;
+                match completion {
+                    Completion::None => {}
+                    Completion::Hide => {
+                        self.windows[index].visible = false;
+                        self.windows[index].minimized = false;
+                    }
+                    Completion::Minimize => self.windows[index].minimized = true,
+                    Completion::Maximize => self.windows[index].maximized = true,
+                    Completion::Restore => self.windows[index].maximized = false,
+                }
+            }
+        }
+        changed
+    }
+
+    pub fn has_active_animations(&self) -> bool {
+        self.windows.iter().any(|window| window.transition.is_some())
     }
 
     fn open_app(&mut self, app: AppId) {
         let index = match app { AppId::Welcome => 0, AppId::Files => 1 };
-        if index == 1 && !self.windows[index].visible {
-            self.windows[index] = Window {
-                bounds: Rect::new(194, 98, 414, 294),
-                title: "FILES",
-                app,
-                visible: true,
-                minimized: false,
-                maximized: false,
-                restore_bounds: Rect::new(194, 98, 414, 294),
-            };
-        } else {
+        let default_bounds = match app {
+            AppId::Welcome => Rect::new(178, 82, 430, 310),
+            AppId::Files => Rect::new(194, 98, 414, 294),
+        };
+        if !self.windows[index].visible || self.windows[index].minimized
+            || self.windows[index].transition.is_some() {
+            if self.windows[index].restore_bounds.width < 260 {
+                self.windows[index].restore_bounds = default_bounds;
+            }
+            let target = self.windows[index].restore_bounds;
+            self.windows[index].bounds = Rect::new(300, 400, 100, 64);
             self.windows[index].visible = true;
             self.windows[index].minimized = false;
+            self.windows[index].maximized = false;
+            self.begin_transition(index, target, 280, Easing::EaseOutBack, Completion::None);
         }
         self.active = index;
     }
 
-    fn select_fallback(&mut self) {
-        if self.active < self.windows.len()
-            && self.windows[self.active].visible
-            && !self.windows[self.active].minimized {
-            return;
-        }
-        self.active = self.windows.iter().position(|window| window.visible && !window.minimized)
-            .unwrap_or(0);
-    }
 
     /// Render the desktop and a simple high-contrast software pointer.
     pub fn render_with_cursor(&self, fb: &mut Framebuffer<'_>, cursor_x: usize, cursor_y: usize) -> bool {
@@ -478,6 +534,7 @@ pub fn self_test() -> bool {
     if !desktop.handle_key(60, true)
         || desktop.active_title() != Some("FILES")
         || !desktop.handle_key(1, true)
+        || !desktop.advance_animations(250)
         || desktop.window_visible(AppId::Files)
         || !desktop.handle_key(59, true)
         || desktop.active_title() != Some("WELCOME TO PARAGONOS")
@@ -490,6 +547,7 @@ pub fn self_test() -> bool {
     let width = DESIGN_WIDTH;
     let height = DESIGN_HEIGHT;
     if !desktop.handle_pointer(PointerEvent::press(80, 190), width, height)
+        || !desktop.advance_animations(350)
         || !desktop.window_visible(AppId::Files)
         || desktop.active_title() != Some("FILES")
     {
@@ -499,6 +557,7 @@ pub fn self_test() -> bool {
     let close_x = 194 + 414 - 25 + 4;
     let close_y = 98 + 7 + 4;
     if !desktop.handle_pointer(PointerEvent::press(close_x, close_y), width, height)
+        || !desktop.advance_animations(250)
         || desktop.window_visible(AppId::Files)
     {
         return false;
@@ -506,6 +565,7 @@ pub fn self_test() -> bool {
 
     // The Welcome window's primary action opens Files.
     if !desktop.handle_pointer(PointerEvent::press(230, 320), width, height)
+        || !desktop.advance_animations(350)
         || !desktop.window_visible(AppId::Files)
     {
         return false;
@@ -514,11 +574,12 @@ pub fn self_test() -> bool {
     // Minimize and restore through the dock.
     if !desktop.handle_pointer(
         PointerEvent::press(194 + 414 - 62, 98 + 15), width, height,
-    ) || desktop.window_visible(AppId::Files)
+    ) || !desktop.advance_animations(260) || desktop.window_visible(AppId::Files)
     {
         return false;
     }
     if !desktop.handle_pointer(PointerEvent::press(348, 454), width, height)
+        || !desktop.advance_animations(350)
         || !desktop.window_visible(AppId::Files)
     {
         return false;
@@ -539,9 +600,9 @@ pub fn self_test() -> bool {
     let r = desktop.windows[1].bounds;
     if !desktop.handle_pointer(
         PointerEvent::press(r.x + r.width - 40, r.y + 15), width, height,
-    ) || !desktop.windows[1].maximized
+    ) || !desktop.advance_animations(360) || !desktop.windows[1].maximized
         || !desktop.handle_pointer(PointerEvent::press(162 + 470 - 40, 38 + 15), width, height)
-        || desktop.windows[1].maximized
+        || !desktop.advance_animations(320) || desktop.windows[1].maximized
         || desktop.windows[1].bounds != r
     {
         return false;
