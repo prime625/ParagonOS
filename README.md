@@ -1,26 +1,22 @@
-# ParagonOS 0.9.0 — Initial Graphical Environment
+# ParagonOS 0.9.1 — Keyboard and Mouse Input
 
-This milestone introduces the first composited ParagonOS desktop scene on the
-QEMU ARM64 `virt` display. It builds on the 0.8.3 bitmap-font and framebuffer
-foundation and includes:
+This milestone adds a real VirtIO input path to the initial ParagonOS desktop.
+It builds on the 0.9.0 desktop scene and adds:
 
-- An allocation-free desktop scene renderer with a wallpaper, top status bar,
-  launcher rail, dock, and desktop identity elements.
-- A fixed-capacity window compositor with active-window ordering, visibility,
-  minimize, and close state.
-- Initial Welcome and Files application surfaces, rendered with the existing
-  bitmap text engine.
-- Pointer-event hit testing and widget dispatch in the UI model, with tests for
-  launching and closing a window.
-- Boot-time integration that presents the desktop through QEMU `ramfb`.
+- VirtIO-MMIO discovery and event-queue setup for a keyboard and relative mouse.
+- Polling of VirtIO input events without changing the existing GIC timer IRQ path.
+- Mouse cursor movement and click dispatch to the desktop's existing hit tests.
+- Keyboard shortcuts: F1 opens Welcome, F2 opens Files, Escape closes the active
+  window, arrow keys move the cursor, and Enter activates the item beneath it.
+- A software cursor and framebuffer presentation after desktop interactions.
 
 ## Scope of this milestone
 
-The desktop is currently a kernel-rendered demonstration environment. Pointer
-events are modeled and tested, but a physical mouse/touch input driver, live
-input polling, user-process-backed applications, persistent desktop settings,
-GPU acceleration, and production-grade window management are not included.
-The current display target remains QEMU `virt` with a 640x480 XRGB8888 ramfb.
+The implementation targets QEMU's ARM64 `virt` machine using
+`virtio-keyboard-device` and `virtio-mouse-device`. The input loop is a
+single-core polling loop after the boot-time scheduler and userland smoke tests
+complete. Text entry, keymaps/layouts, USB HID, touchscreens, input IRQ delivery,
+user-process input services, and physical-device support are future work.
 
 ---
 

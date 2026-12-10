@@ -202,6 +202,42 @@ fn draw_desktop(pixels: &mut [u32]) -> bool {
     crate::graphics::desktop::render_default(&mut fb)
 }
 
+/// Re-render the current desktop scene and present it to the configured ramfb.
+/// This is called by the polling input loop after a user interaction.
+pub fn present_desktop(
+    desktop: &crate::graphics::desktop::Desktop,
+    cursor_x: usize,
+    cursor_y: usize,
+) -> bool {
+    unsafe {
+        let back = core::ptr::addr_of_mut!(BACK_BUFFER) as *mut u32;
+        let front = core::ptr::addr_of_mut!(FRONT_BUFFER) as *mut u32;
+        {
+            let back_slice = core::slice::from_raw_parts_mut(back, PIXELS);
+            let mut framebuffer = match Framebuffer::new(back_slice, WIDTH, HEIGHT, WIDTH, PixelFormat::Xrgb8888) {
+                Some(value) => value,
+                None => return false,
+            };
+            if !desktop.render_with_cursor(&mut framebuffer, cursor_x, cursor_y) { return false; }
+        }
+        let source = match Framebuffer::new(
+            core::slice::from_raw_parts_mut(back, PIXELS), WIDTH, HEIGHT, WIDTH, PixelFormat::Xrgb8888,
+        ) {
+            Some(value) => value,
+            None => return false,
+        };
+        let mut display = match DisplayDevice::attach(front, DisplayConfig {
+            width: WIDTH, height: HEIGHT, stride: WIDTH, format: PixelFormat::Xrgb8888,
+        }) {
+            Ok(value) => value,
+            Err(_) => return false,
+        };
+        if display.present(&source).is_err() { return false; }
+        core::arch::asm!("dsb osh", options(nostack, preserves_flags));
+        true
+    }
+}
+
 /// Discover fw_cfg from the QEMU `virt` FDT, configure ramfb, and present the initial desktop.
 pub fn initialize(fdt_address: usize) -> Result<(), RamfbError> {
     if fdt_address == 0 { return Err(RamfbError::InvalidFdt); }

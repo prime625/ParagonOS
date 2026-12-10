@@ -9,6 +9,7 @@ pub mod uart;
 pub mod virtio_blk;
 pub mod display;
 pub mod ramfb;
+pub mod virtio_input;
 
 use core::sync::atomic::{AtomicBool, Ordering};
 

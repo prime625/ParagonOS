@@ -103,6 +103,29 @@ impl Desktop {
         self.windows.iter().any(|window| window.app == app && window.visible && !window.minimized)
     }
 
+    /// Handle desktop keyboard shortcuts. F1 opens Welcome, F2 opens Files,
+    /// and Escape closes the active window. Key-up events are ignored.
+    pub fn handle_key(&mut self, code: u16, pressed: bool) -> bool {
+        if !pressed { return false; }
+        match code {
+            59 => { self.open_app(AppId::Welcome); true }
+            60 => { self.open_app(AppId::Files); true }
+            1 => self.close_active(),
+            _ => false,
+        }
+    }
+
+    fn close_active(&mut self) -> bool {
+        if self.active >= self.windows.len() { return false; }
+        if !self.windows[self.active].visible || self.windows[self.active].minimized {
+            return false;
+        }
+        self.windows[self.active].visible = false;
+        self.windows[self.active].minimized = false;
+        self.select_fallback();
+        true
+    }
+
     /// Route a pointer press to desktop icons, dock items, and window controls.
     /// Returns true when a UI element consumed the event.
     pub fn handle_pointer(&mut self, event: PointerEvent, width: usize, height: usize) -> bool {
@@ -201,6 +224,20 @@ impl Desktop {
         }
         self.active = self.windows.iter().position(|window| window.visible && !window.minimized)
             .unwrap_or(0);
+    }
+
+    /// Render the desktop and a simple high-contrast software pointer.
+    pub fn render_with_cursor(&self, fb: &mut Framebuffer<'_>, cursor_x: usize, cursor_y: usize) -> bool {
+        if !self.render(fb) { return false; }
+        let black = Color { red: 5, green: 9, blue: 16 };
+        let white = Color { red: 250, green: 252, blue: 255 };
+        // A compact arrow cursor, clipped by the framebuffer primitives.
+        fb.fill_rect(cursor_x, cursor_y, 2, 15, black);
+        fb.fill_rect(cursor_x + 1, cursor_y + 12, 7, 2, black);
+        fb.fill_rect(cursor_x + 2, cursor_y + 10, 4, 2, black);
+        fb.fill_rect(cursor_x + 1, cursor_y + 1, 1, 10, white);
+        fb.fill_rect(cursor_x + 2, cursor_y + 11, 3, 1, white);
+        true
     }
 
     /// Composite the wallpaper, shell panels, desktop shortcuts and windows.
@@ -359,6 +396,15 @@ pub fn self_test() -> bool {
     };
     let mut desktop = Desktop::new();
     if !desktop.render(&mut fb) || fb.encoded_pixel_at(0, 0).unwrap_or(0) == 0 {
+        return false;
+    }
+    if !desktop.handle_key(60, true)
+        || desktop.active_title() != Some("FILES")
+        || !desktop.handle_key(1, true)
+        || desktop.window_visible(AppId::Files)
+        || !desktop.handle_key(59, true)
+        || desktop.active_title() != Some("WELCOME TO PARAGONOS")
+    {
         return false;
     }
     let files_x = scale_x(80, fb.width());

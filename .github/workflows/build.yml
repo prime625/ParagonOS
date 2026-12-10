@@ -114,6 +114,8 @@ jobs:
             -monitor none \
             -serial stdio \
             -device ramfb \
+            -device virtio-keyboard-device \
+            -device virtio-mouse-device \
             -drive if=none,file=build-output/paragonos-test.img,format=raw,id=paragon-disk \
             -device virtio-blk-device,drive=paragon-disk \
             -device loader,file=build-output/virt.dtb,addr=0x5ff00000,force-raw=on \
@@ -128,7 +130,11 @@ jobs:
           echo "QEMU observation-window exit status: $qemu_status"
 
           required_markers=(
-            "Version: 0.9.0"
+            "Version: 0.9.1"
+            "[ OK ] VirtIO keyboard event queue initialized"
+            "[ OK ] VirtIO relative mouse event queue initialized"
+            "[ OK ] Keyboard, mouse, and normalized input event self-test passed"
+            "[ OK ] Desktop keyboard and mouse event loop started"
             "[ OK ] Built-in 5x7 bitmap font and text layout self-test passed"
             "[ OK ] Scaled glyphs, multiline layout, and clipped text rendering passed"
             "[ OK ] Initial desktop scene and window compositor self-test passed"
@@ -308,6 +314,8 @@ jobs:
             -monitor none \
             -serial stdio \
             -device ramfb \
+            -device virtio-keyboard-device \
+            -device virtio-mouse-device \
             -drive if=none,file=build-output/paragonos-test.img,format=raw,id=paragon-disk \
             -device virtio-blk-device,drive=paragon-disk \
             -device loader,file=build-output/virt.dtb,addr=0x5ff00000,force-raw=on \
@@ -361,7 +369,7 @@ jobs:
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-0.9.0
+          name: paragonos-0.9.1
           path: build-output/
           if-no-files-found: error
           retention-days: 14

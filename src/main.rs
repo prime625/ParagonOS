@@ -74,6 +74,10 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         uart.write_str("[FAIL] Registered block device metadata missing\n");
         halt();
     }
+    if drivers::virtio_input::init().is_err() {
+        uart.write_str("[FAIL] VirtIO keyboard/mouse initialization failed\n");
+        halt();
+    }
     drivers::finish_registration();
     let disk_test = match drivers::virtio_blk::persistence_self_test() {
         Ok(persisted) => persisted,
@@ -98,7 +102,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.9.0\n");
+    uart.write_str("Version: 0.9.1\n");
     uart.write_str("[ OK ] VirtIO-MMIO block device registered (virtio-blk0)\n");
     uart.write_str("Block capacity (sectors): ");
     uart.write_dec(drivers::virtio_blk::capacity_sectors() as usize);
@@ -110,6 +114,14 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         uart.write_str("[ OK ] Persistent disk marker initialized and verified\n");
     }
     uart.write_str("[ OK ] PL011 UART receive path initialized\n");
+    uart.write_str("[ OK ] VirtIO keyboard event queue initialized\n");
+    uart.write_str("[ OK ] VirtIO relative mouse event queue initialized\n");
+    if drivers::virtio_input::self_test() && drivers::virtio_input::is_initialized() {
+        uart.write_str("[ OK ] Keyboard, mouse, and normalized input event self-test passed\n");
+    } else {
+        uart.write_str("[FAIL] Keyboard/mouse input self-test failed\n");
+        halt();
+    }
     uart.write_str("[ OK ] Device-driver framework initialized\n");
     if graphics::self_test() {
         uart.write_str("[ OK ] Software framebuffer foundation self-test passed\n");
@@ -1128,8 +1140,9 @@ extern "C" fn scheduler_monitor() -> ! {
             uart.write_dec(ticks as usize);
             uart.write_str("\nScheduler context switches: ");
             uart.write_dec(scheduler::switch_count() as usize);
+            uart.write_str("[ OK ] Desktop keyboard and mouse event loop started\n");
             uart.write_str("\n\nPARAGONOS KERNEL INITIALIZED\nSystem is running.\n");
-            halt();
+            desktop_input_loop();
         }
         core::hint::spin_loop();
     }
@@ -1137,6 +1150,60 @@ extern "C" fn scheduler_monitor() -> ! {
 
 #[no_mangle]
 static IRQ_DEBUG_COUNT: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
+/// Poll VirtIO input after boot diagnostics complete. The scheduler test tasks
+/// have exited by this point, so this single-core desktop loop owns the UI state.
+fn desktop_input_loop() -> ! {
+    use graphics::desktop::{Desktop, PointerEvent};
+    use drivers::virtio_input::InputEvent;
+
+    let mut desktop = Desktop::new();
+    let mut cursor_x = 320usize;
+    let mut cursor_y = 240usize;
+    let mut events = [InputEvent::PointerButton { pressed: false }; 16];
+    let _ = drivers::ramfb::present_desktop(&desktop, cursor_x, cursor_y);
+
+    loop {
+        let count = drivers::virtio_input::poll(&mut events);
+        let mut changed = false;
+        for event in events.iter().take(count) {
+            match *event {
+                InputEvent::Key { code, pressed } => {
+                    if desktop.handle_key(code, pressed) { changed = true; }
+                    if pressed {
+                        match code {
+                            103 => { cursor_y = cursor_y.saturating_sub(8); changed = true; }
+                            108 => { cursor_y = (cursor_y + 8).min(479); changed = true; }
+                            105 => { cursor_x = cursor_x.saturating_sub(8); changed = true; }
+                            106 => { cursor_x = (cursor_x + 8).min(639); changed = true; }
+                            28 => {
+                                changed |= desktop.handle_pointer(
+                                    PointerEvent::press(cursor_x, cursor_y), 640, 480,
+                                );
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                InputEvent::PointerMove { dx, dy } => {
+                    cursor_x = (cursor_x as i32 + dx).clamp(0, 639) as usize;
+                    cursor_y = (cursor_y as i32 + dy).clamp(0, 479) as usize;
+                    changed = true;
+                }
+                InputEvent::PointerButton { pressed: true } => {
+                    changed |= desktop.handle_pointer(
+                        PointerEvent::press(cursor_x, cursor_y), 640, 480,
+                    );
+                }
+                InputEvent::PointerButton { pressed: false } => {}
+            }
+        }
+        if changed {
+            let _ = drivers::ramfb::present_desktop(&desktop, cursor_x, cursor_y);
+        }
+        core::hint::spin_loop();
+    }
+}
 
 #[no_mangle]
 pub extern "C" fn irq_handler(
