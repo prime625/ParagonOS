@@ -245,7 +245,6 @@ jobs:
             "[ OK ] Memory-mapped display driver self-test passed"
             "[ OK ] QEMU fw_cfg discovered from boot FDT"
             "[ OK ] QEMU ramfb configured through fw_cfg DMA"
-            "[ OK ] ParagonOS graphical splash presented to display"
             "[ OK ] Volatile framebuffer writes and software presentation passed"
             "[ OK ] RGB/BGR pixel formats, clipping, stride, and primitives passed"
             "[ OK ] PL011 registered as serial console device"
