@@ -137,7 +137,7 @@ fn run_command(line: &[u8]) -> bool {
         write("Commands: help about pid clear services ls mkdir touch write cat rm exit\r\n");
         write("[SHELL-TEST] help passed\r\n");
     } else if same(line, b"about") {
-        write("ParagonOS 0.5.0 - Device driver framework\r\n");
+        write("ParagonOS 0.7.0 - Persistent filesystem\r\n");
         write("[SHELL-TEST] about passed\r\n");
     } else if same(line, b"pid") {
         let pid = syscall0(SYS_GETPID);

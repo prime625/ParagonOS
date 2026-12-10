@@ -78,18 +78,26 @@ pub extern "C" fn kernel_main() -> ! {
         Ok(persisted) => persisted,
         Err(_) => { uart.write_str("[FAIL] VirtIO block read/write self-test failed\n"); halt(); }
     };
-    fs::init();
+    if fs::init().is_err() {
+        uart.write_str("[FAIL] Persistent VFS mount/format failed\\n");
+        halt();
+    }
+    uart.write_str("[ OK ] Persistent VFS mounted from virtio-blk0\\n");
     if fs::self_test() {
-        uart.write_str("[ OK ] VFS and RAM filesystem create/read/write/remove test passed\n");
+        uart.write_str("[ OK ] Persistent VFS create/read/write/remove test passed\\n");
     } else {
-        uart.write_str("[FAIL] VFS and RAM filesystem self-test failed\n");
+        uart.write_str("[FAIL] Persistent VFS self-test failed\\n");
+        halt();
+    }
+    if fs::reboot_marker_present() {
+        uart.write_str("[ OK ] Persistent VFS file survived reboot\\n");
     }
     uart.write_str("\n================================\n");
     uart.write_str("          PARAGONOS\n");
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.6.0\n");
+    uart.write_str("Version: 0.7.0\n");
     uart.write_str("[ OK ] VirtIO-MMIO block device registered (virtio-blk0)\n");
     uart.write_str("Block capacity (sectors): ");
     uart.write_dec(drivers::virtio_blk::capacity_sectors() as usize);

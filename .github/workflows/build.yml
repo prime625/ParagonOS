@@ -91,7 +91,7 @@ jobs:
 
           set +e
           # Feed a deterministic command sequence through the emulated UART.
-          { sleep 2; for command in help about pid clear services "mkdir documents" "touch hello.txt" "write hello.txt Hello-ParagonOS" "cat hello.txt" ls "rm hello.txt" exit; do printf '%s\n' "$command"; sleep 1; done; } | timeout --signal=TERM --kill-after=2s 35s qemu-system-aarch64 \
+          { sleep 2; for command in help about pid clear services "mkdir documents" "touch hello.txt" "write hello.txt Hello-ParagonOS" "cat hello.txt" ls "rm hello.txt" "touch reboot.txt" "write reboot.txt Persistent-ParagonOS" exit; do printf '%s\n' "$command"; sleep 1; done; } | timeout --signal=TERM --kill-after=2s 35s qemu-system-aarch64 \
             -machine virt \
             -global virtio-mmio.force-legacy=false \
             -cpu cortex-a57 \
@@ -112,11 +112,12 @@ jobs:
           echo "QEMU observation-window exit status: $qemu_status"
 
           required_markers=(
-            "Version: 0.6.0"
+            "Version: 0.7.0"
             "[ OK ] VirtIO-MMIO block device registered (virtio-blk0)"
             "[ OK ] VirtIO block sector read/write test passed"
             "[ OK ] Persistent disk marker initialized and verified"
-            "[ OK ] VFS and RAM filesystem create/read/write/remove test passed"
+            "[ OK ] Persistent VFS mounted from virtio-blk0"
+            "[ OK ] Persistent VFS create/read/write/remove test passed"
             "[ OK ] MMU enabled at EL1"
             "[ OK ] Frame allocation test passed"
             "[ OK ] Frame deallocation test passed"
@@ -233,6 +234,8 @@ jobs:
             "[SHELL-TEST] cat passed"
             "[SHELL-TEST] ls passed"
             "[SHELL-TEST] rm passed"
+            "[SHELL-TEST] touch passed"
+            "[SHELL-TEST] write passed"
             "[SHELL-TEST] exit passed"
             "[ OK ] Interactive userland shell command sequence passed"
             "[ OK ] Multiple EL0 processes executed independently"
@@ -277,6 +280,10 @@ jobs:
           echo "QEMU reboot observation-window exit status: $qemu_status"
           grep -Fq "[ OK ] Persistent disk data survived reboot" build-output/reboot.log || {
             echo "Persistent storage marker was not found after reboot"
+            exit 1
+          }
+          grep -Fq "[ OK ] Persistent VFS file survived reboot" build-output/reboot.log || {
+            echo "Persistent VFS file was not found after reboot"
             exit 1
           }
 

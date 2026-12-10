@@ -323,3 +323,8 @@ use the low-level UART helper directly; EL0 console I/O uses the registry.
 ## ParagonOS 0.6.0 — Storage Foundation
 
 ParagonOS now probes a QEMU VirtIO-MMIO v2 block device, registers sector-based read/write operations in the device framework, and tests persistence across two QEMU boots using the same raw disk image. The VFS is still RAM-backed in this milestone; mounting a persistent filesystem is a later step. See `docs/STORAGE_0.6.0.md`.
+
+
+## 0.7.0 — Persistent VFS
+
+The VFS is backed by the registered VirtIO block device. Files created through the shell are stored on disk and are intended to survive a QEMU reboot. This first format is deliberately bounded (31 root entries, 31-byte names, 512-byte files) and is not yet journaled or crash-consistent. See `docs/PERSISTENT_FILESYSTEM_0.7.0.md`.
