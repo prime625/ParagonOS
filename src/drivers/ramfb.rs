@@ -58,10 +58,16 @@ fn be32(bytes: &[u8]) -> Option<u32> {
 fn align4(value: usize) -> Option<usize> { value.checked_add(3).map(|v| v & !3) }
 
 /// Locate `qemu,fw-cfg-mmio` in the QEMU-provided FDT and return its MMIO base.
+///
+/// FDT property order is not significant: QEMU's node may place `reg` before
+/// `compatible`. Keep both values until END_NODE instead of assuming a fixed
+/// ordering. The root bus cell counts describe the `reg` tuple on QEMU virt.
 fn discover_fw_cfg(fdt: usize) -> Result<usize, RamfbError> {
     unsafe {
         let header = core::slice::from_raw_parts(fdt as *const u8, 40);
-        if be32(&header[0..4]) != Some(FDT_MAGIC) { return Err(RamfbError::InvalidFdt); }
+        if be32(&header[0..4]) != Some(FDT_MAGIC) {
+            return Err(RamfbError::InvalidFdt);
+        }
         let total = be32(&header[4..8]).ok_or(RamfbError::InvalidFdt)? as usize;
         let struct_off = be32(&header[8..12]).ok_or(RamfbError::InvalidFdt)? as usize;
         let strings_off = be32(&header[12..16]).ok_or(RamfbError::InvalidFdt)? as usize;
@@ -69,9 +75,11 @@ fn discover_fw_cfg(fdt: usize) -> Result<usize, RamfbError> {
         let struct_size = be32(&header[36..40]).ok_or(RamfbError::InvalidFdt)? as usize;
         if total < 40 || total > 2 * 1024 * 1024
             || struct_off.checked_add(struct_size).filter(|v| *v <= total).is_none()
-            || strings_off.checked_add(strings_size).filter(|v| *v <= total).is_none() {
+            || strings_off.checked_add(strings_size).filter(|v| *v <= total).is_none()
+        {
             return Err(RamfbError::InvalidFdt);
         }
+
         let structure = core::slice::from_raw_parts((fdt + struct_off) as *const u8, struct_size);
         let strings = core::slice::from_raw_parts((fdt + strings_off) as *const u8, strings_size);
         let mut pos = 0usize;
@@ -79,6 +87,8 @@ fn discover_fw_cfg(fdt: usize) -> Result<usize, RamfbError> {
         let mut address_cells = 2usize;
         let mut size_cells = 2usize;
         let mut node_match = false;
+        let mut node_reg: Option<usize> = None;
+
         while pos.checked_add(4).filter(|v| *v <= structure.len()).is_some() {
             let token = be32(&structure[pos..pos + 4]).ok_or(RamfbError::InvalidFdt)?;
             pos += 4;
@@ -91,31 +101,50 @@ fn discover_fw_cfg(fdt: usize) -> Result<usize, RamfbError> {
                     depth += 1;
                     if depth > 32 { return Err(RamfbError::InvalidFdt); }
                     node_match = false;
+                    node_reg = None;
                 }
-                FDT_END_NODE => { depth = depth.saturating_sub(1); node_match = false; }
+                FDT_END_NODE => {
+                    if node_match {
+                        if let Some(address) = node_reg {
+                            return Ok(address);
+                        }
+                    }
+                    depth = depth.saturating_sub(1);
+                    node_match = false;
+                    node_reg = None;
+                }
                 FDT_PROP => {
-                    let len = be32(structure.get(pos..).ok_or(RamfbError::InvalidFdt)?).ok_or(RamfbError::InvalidFdt)? as usize;
-                    let nameoff = be32(structure.get(pos + 4..).ok_or(RamfbError::InvalidFdt)?).ok_or(RamfbError::InvalidFdt)? as usize;
+                    let len = be32(structure.get(pos..).ok_or(RamfbError::InvalidFdt)?)
+                        .ok_or(RamfbError::InvalidFdt)? as usize;
+                    let nameoff = be32(structure.get(pos + 4..).ok_or(RamfbError::InvalidFdt)?)
+                        .ok_or(RamfbError::InvalidFdt)? as usize;
                     pos += 8;
                     let value_end = pos.checked_add(len).ok_or(RamfbError::InvalidFdt)?;
                     let value = structure.get(pos..value_end).ok_or(RamfbError::InvalidFdt)?;
                     let name_tail = strings.get(nameoff..).ok_or(RamfbError::InvalidFdt)?;
                     let name_len = name_tail.iter().position(|b| *b == 0).ok_or(RamfbError::InvalidFdt)?;
                     let name = &name_tail[..name_len];
+
                     if depth == 1 && name == b"#address-cells" && len == 4 {
-                        address_cells = be32(value).unwrap_or(2) as usize;
+                        address_cells = be32(value).ok_or(RamfbError::InvalidFdt)? as usize;
                     } else if depth == 1 && name == b"#size-cells" && len == 4 {
-                        size_cells = be32(value).unwrap_or(2) as usize;
-                    } else if name == b"compatible" && value.windows(b"qemu,fw-cfg-mmio".len()).any(|w| w == b"qemu,fw-cfg-mmio") {
-                        node_match = true;
-                    } else if node_match && name == b"reg" {
-                        let cells = address_cells.checked_add(size_cells).ok_or(RamfbError::InvalidFdt)?;
-                        if cells == 0 || cells > 4 || len < cells * 4 { return Err(RamfbError::InvalidFdt); }
+                        size_cells = be32(value).ok_or(RamfbError::InvalidFdt)? as usize;
+                    } else if depth == 2 && name == b"compatible" {
+                        node_match = value.split(|byte| *byte == 0)
+                            .any(|entry| entry == b"qemu,fw-cfg-mmio");
+                    } else if depth == 2 && name == b"reg" {
+                        let cells = address_cells.checked_add(size_cells)
+                            .ok_or(RamfbError::InvalidFdt)?;
+                        if address_cells == 0 || address_cells > 2 || cells > 4 || len < cells * 4 {
+                            return Err(RamfbError::InvalidFdt);
+                        }
                         let mut address = 0u64;
                         for i in 0..address_cells {
-                            address = (address << 32) | be32(&value[i * 4..i * 4 + 4]).ok_or(RamfbError::InvalidFdt)? as u64;
+                            address = (address << 32)
+                                | be32(&value[i * 4..i * 4 + 4])
+                                    .ok_or(RamfbError::InvalidFdt)? as u64;
                         }
-                        return usize::try_from(address).map_err(|_| RamfbError::InvalidFdt);
+                        node_reg = Some(usize::try_from(address).map_err(|_| RamfbError::InvalidFdt)?);
                     }
                     pos = align4(value_end).ok_or(RamfbError::InvalidFdt)?;
                 }
