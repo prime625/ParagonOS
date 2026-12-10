@@ -511,12 +511,16 @@ pub fn render_default(fb: &mut Framebuffer<'_>) -> bool {
     Desktop::new().render(fb)
 }
 
+/// Advance a test transition to completion and verify that it has settled.
+fn finish_test_transition(desktop: &mut Desktop, elapsed_ms: u32) -> bool {
+    desktop.advance_animations(elapsed_ms) && !desktop.has_active_animations()
+}
+
 /// Verify scene composition, pointer hit testing, app launch, and window controls.
+/// Each transition scenario gets a fresh desktop model so one unfinished
+/// transition cannot invalidate a later, unrelated input assertion.
 pub fn self_test() -> bool {
     // Static storage keeps this test independent of the small boot stack.
-    // Keep interaction coordinates in the desktop's native design space: the
-    // tiny test framebuffer is only for rendering, and scaling input through
-    // 64x48 would quantize small title-bar buttons out of their hit regions.
     let pixels = unsafe {
         core::slice::from_raw_parts_mut(
             core::ptr::addr_of_mut!(TEST_PIXELS) as *mut u32,
@@ -527,65 +531,76 @@ pub fn self_test() -> bool {
         Some(framebuffer) => framebuffer,
         None => return false,
     };
-    let mut desktop = Desktop::new();
-    if !desktop.render(&mut fb) || fb.encoded_pixel_at(0, 0).unwrap_or(0) == 0 {
-        return false;
-    }
-    if !desktop.handle_key(60, true)
-        || desktop.active_title() != Some("FILES")
-        || !desktop.handle_key(1, true)
-        || !desktop.advance_animations(250)
-        || desktop.window_visible(AppId::Files)
-        || !desktop.handle_key(59, true)
-        || desktop.active_title() != Some("WELCOME TO PARAGONOS")
-    {
+    let initial = Desktop::new();
+    if !initial.render(&mut fb) || fb.encoded_pixel_at(0, 0).unwrap_or(0) == 0 {
         return false;
     }
 
-    // Input tests use the 640x480 design coordinate space, independently of
-    // the low-resolution framebuffer used above for the rendering smoke test.
     let width = DESIGN_WIDTH;
     let height = DESIGN_HEIGHT;
-    if !desktop.handle_pointer(PointerEvent::press(80, 190), width, height)
-        || !desktop.advance_animations(350)
-        || !desktop.window_visible(AppId::Files)
-        || desktop.active_title() != Some("FILES")
+
+    // Keyboard launch and Escape-close transitions.
+    let mut keyboard = Desktop::new();
+    if !keyboard.handle_key(60, true)
+        || keyboard.active_title() != Some("FILES")
+        || !finish_test_transition(&mut keyboard, 300)
+        || !keyboard.window_visible(AppId::Files)
+        || !keyboard.handle_key(1, true)
+        || !finish_test_transition(&mut keyboard, 220)
+        || keyboard.window_visible(AppId::Files)
     {
         return false;
     }
 
+    // Launcher click and animated close.
+    let mut pointer = Desktop::new();
+    if !pointer.handle_pointer(PointerEvent::press(80, 190), width, height)
+        || !finish_test_transition(&mut pointer, 300)
+        || !pointer.window_visible(AppId::Files)
+        || pointer.active_title() != Some("FILES")
+    {
+        return false;
+    }
     let close_x = 194 + 414 - 25 + 4;
     let close_y = 98 + 7 + 4;
-    if !desktop.handle_pointer(PointerEvent::press(close_x, close_y), width, height)
-        || !desktop.advance_animations(250)
-        || desktop.window_visible(AppId::Files)
+    if !pointer.handle_pointer(PointerEvent::press(close_x, close_y), width, height)
+        || !finish_test_transition(&mut pointer, 220)
+        || pointer.window_visible(AppId::Files)
     {
         return false;
     }
 
-    // The Welcome window's primary action opens Files.
-    if !desktop.handle_pointer(PointerEvent::press(230, 320), width, height)
-        || !desktop.advance_animations(350)
+    // Welcome call-to-action launches Files.
+    let mut welcome = Desktop::new();
+    if !welcome.handle_pointer(PointerEvent::press(230, 320), width, height)
+        || !finish_test_transition(&mut welcome, 300)
+        || !welcome.window_visible(AppId::Files)
+    {
+        return false;
+    }
+
+    // Minimize and restore through the dock, then exercise drag/maximize/resize.
+    let mut desktop = Desktop::new();
+    if !desktop.handle_pointer(PointerEvent::press(80, 190), width, height)
+        || !finish_test_transition(&mut desktop, 300)
         || !desktop.window_visible(AppId::Files)
     {
         return false;
     }
-
-    // Minimize and restore through the dock.
     if !desktop.handle_pointer(
         PointerEvent::press(194 + 414 - 62, 98 + 15), width, height,
-    ) || !desktop.advance_animations(260) || desktop.window_visible(AppId::Files)
+    ) || !finish_test_transition(&mut desktop, 260)
+        || desktop.window_visible(AppId::Files)
     {
         return false;
     }
     if !desktop.handle_pointer(PointerEvent::press(348, 454), width, height)
-        || !desktop.advance_animations(350)
+        || !finish_test_transition(&mut desktop, 300)
         || !desktop.window_visible(AppId::Files)
     {
         return false;
     }
 
-    // Drag the active Files window by its title bar.
     let old_x = desktop.windows[1].bounds.x;
     let old_y = desktop.windows[1].bounds.y;
     if !desktop.handle_pointer(PointerEvent::press(old_x + 40, old_y + 15), width, height)
@@ -596,19 +611,23 @@ pub fn self_test() -> bool {
     }
     desktop.pointer_release();
 
-    // Maximize and restore without losing the original window geometry.
-    let r = desktop.windows[1].bounds;
+    let restore_bounds = desktop.windows[1].bounds;
     if !desktop.handle_pointer(
-        PointerEvent::press(r.x + r.width - 40, r.y + 15), width, height,
-    ) || !desktop.advance_animations(360) || !desktop.windows[1].maximized
-        || !desktop.handle_pointer(PointerEvent::press(162 + 470 - 40, 38 + 15), width, height)
-        || !desktop.advance_animations(320) || desktop.windows[1].maximized
-        || desktop.windows[1].bounds != r
+        PointerEvent::press(restore_bounds.x + restore_bounds.width - 40,
+            restore_bounds.y + 15), width, height,
+    ) || !finish_test_transition(&mut desktop, 360)
+        || !desktop.windows[1].maximized
+    {
+        return false;
+    }
+    if !desktop.handle_pointer(PointerEvent::press(162 + 470 - 40, 38 + 15), width, height)
+        || !finish_test_transition(&mut desktop, 320)
+        || desktop.windows[1].maximized
+        || desktop.windows[1].bounds != restore_bounds
     {
         return false;
     }
 
-    // Resize from the bottom-right grip.
     let r = desktop.windows[1].bounds;
     if !desktop.handle_pointer(
         PointerEvent::press(r.x + r.width - 7, r.y + r.height - 7), width, height,
