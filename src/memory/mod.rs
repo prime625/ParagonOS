@@ -818,6 +818,22 @@ pub unsafe fn init_identity_map() {
             write_volatile(l2_ram.add(index), normal_block_descriptor(address));
         }
     }
+
+    // The final 2 MiB block is split into 4 KiB pages for the protection
+    // experiment. Its first two entries are intentionally left unmapped until
+    // install_protection_test_mappings() installs the test pages. The QEMU
+    // boot FDT occupies the upper 1 MiB of this block, so map entries 256..511
+    // as privileged normal RAM before enabling the MMU. This makes the FDT
+    // readable at BOOT_FDT_BASE without exposing it to the frame allocator.
+    let protection_l3 = addr_of_mut!(PROTECTION_L3_TABLE.0) as *mut u64;
+    let fdt_block_base = RAM_BASE + PROTECTION_BLOCK_INDEX * BLOCK_SIZE;
+    for page_index in 256..ENTRIES {
+        let page_address = fdt_block_base + page_index * FRAME_SIZE;
+        write_volatile(
+            protection_l3.add(page_index),
+            normal_page_descriptor(page_address, false),
+        );
+    }
 }
 
 /// Enable EL1 stage-1 translation using the identity map above.
