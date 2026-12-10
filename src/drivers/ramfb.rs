@@ -9,6 +9,7 @@ use core::ptr::{read_volatile, write_volatile};
 
 use crate::drivers::display::{DisplayConfig, DisplayDevice};
 use crate::graphics::{Color, Framebuffer, PixelFormat};
+use crate::graphics::text::{draw_text, TextStyle};
 
 const FDT_MAGIC: u32 = 0xd00d_feed;
 const FDT_BEGIN_NODE: u32 = 1;
@@ -200,7 +201,7 @@ fn draw_splash(pixels: &mut [u32]) -> bool {
         None => return false,
     };
     fb.clear(Color { red: 12, green: 18, blue: 34 });
-    // A simple geometric Paragon mark; typography arrives in 0.8.3.
+    // Geometric mark plus readable bitmap typography.
     fb.fill_rect(72, 72, 496, 8, Color { red: 42, green: 185, blue: 220 });
     fb.fill_rect(72, 400, 496, 8, Color { red: 42, green: 185, blue: 220 });
     fb.fill_rect(112, 150, 96, 180, Color { red: 42, green: 185, blue: 220 });
@@ -209,6 +210,12 @@ fn draw_splash(pixels: &mut [u32]) -> bool {
     fb.fill_rect(208, 302, 208, 28, Color::WHITE);
     fb.fill_rect(416, 178, 48, 124, Color { red: 42, green: 185, blue: 220 });
     fb.draw_line(80, 360, 560, 360, Color { red: 90, green: 110, blue: 145 });
+    let title = TextStyle::new(Color::WHITE).scaled(3);
+    let subtitle = TextStyle::new(Color { red: 125, green: 190, blue: 220 }).scaled(2);
+    let caption = TextStyle::new(Color { red: 180, green: 190, blue: 210 });
+    if draw_text(&mut fb, 190, 190, "PARAGONOS", title).is_none() { return false; }
+    if draw_text(&mut fb, 205, 255, "ADAPTIVE SYSTEM", subtitle).is_none() { return false; }
+    if draw_text(&mut fb, 205, 285, "BOOTING GRAPHICAL ENVIRONMENT", caption).is_none() { return false; }
     true
 }
 

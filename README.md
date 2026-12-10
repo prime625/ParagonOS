@@ -386,3 +386,12 @@ the `ramfb` device through fw_cfg DMA, and presents a 640x480 XRGB8888 geometric
 ParagonOS splash using the software framebuffer and memory-mapped display
 backend. CI configures the device in headless mode; use a graphical QEMU display
 locally to see the splash. See `docs/DISPLAY_DISCOVERY_0.8.2.md`.
+
+# ParagonOS 0.8.3 — Fonts and Rendering Engine
+
+ParagonOS 0.8.3 adds an allocation-free 5x7 bitmap font and a clipped text
+renderer on top of the software framebuffer. It supports ASCII glyphs,
+uppercase rendering, scaling, line breaks, optional cell backgrounds, and
+text measurement. The QEMU ramfb boot splash now uses the renderer for its
+ParagonOS title and status text. This is an early boot typography layer, not
+yet a full Unicode font stack or windowing/text-layout system.

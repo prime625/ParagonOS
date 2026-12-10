@@ -127,7 +127,9 @@ jobs:
           echo "QEMU observation-window exit status: $qemu_status"
 
           required_markers=(
-            "Version: 0.8.2"
+            "Version: 0.8.3"
+            "[ OK ] Built-in 5x7 bitmap font and text layout self-test passed"
+            "[ OK ] Scaled glyphs, multiline layout, and clipped text rendering passed"
             "[ OK ] VirtIO-MMIO block device registered (virtio-blk0)"
             "[ OK ] VirtIO block sector read/write test passed"
             "[ OK ] Persistent disk marker initialized and verified"
@@ -355,7 +357,7 @@ jobs:
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-0.8.2
+          name: paragonos-0.8.3
           path: build-output/
           if-no-files-found: error
           retention-days: 14

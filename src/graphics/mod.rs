@@ -1,8 +1,11 @@
-//! Small, allocation-free software graphics foundation.
+//! Small, allocation-free software graphics and text foundation.
 //!
 //! This module deliberately does not claim to drive a physical display yet.
 //! It provides a checked CPU framebuffer abstraction and basic drawing
 //! primitives that a display driver can target in a later milestone.
+
+pub mod font;
+pub mod text;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PixelFormat {
