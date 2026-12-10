@@ -49,6 +49,17 @@ fn halt() -> ! {
 #[no_mangle]
 pub extern "C" fn kernel_main() -> ! {
     let uart = Uart;
+    let console_device = match drivers::init() {
+        Ok(id) => id,
+        Err(_) => {
+            uart.write_str("[FAIL] Device-driver framework initialization failed\n");
+            halt();
+        }
+    };
+    if !drivers::self_test(console_device) {
+        uart.write_str("[FAIL] Device registry self-test failed\n");
+        halt();
+    }
     fs::init();
     if fs::self_test() {
         uart.write_str("[ OK ] VFS and RAM filesystem create/read/write/remove test passed\n");
@@ -60,8 +71,11 @@ pub extern "C" fn kernel_main() -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.4.0\n");
+    uart.write_str("Version: 0.5.0\n");
     uart.write_str("[ OK ] PL011 UART receive path initialized\n");
+    uart.write_str("[ OK ] Device-driver framework initialized\n");
+    uart.write_str("[ OK ] PL011 registered as serial console device\n");
+    uart.write_str("[ OK ] Device registry and driver interface self-test passed\n");
     uart.write_str("--------------------------------\n");
     uart.write_str("[ OK ] ARM64 entry point reached\n");
     uart.write_str("[ OK ] Stack and BSS initialized\n");
@@ -533,20 +547,20 @@ pub extern "C" fn kernel_main() -> ! {
     // 0.2.7: a second independently mapped EL0 process, parented to process A.
     let second_user_root = match unsafe { memory::create_process_address_space() } {
         Some(root) => root,
-        None => { uart.write_str("[FAIL] Second process address-space allocation failed\\n"); halt(); }
+        None => { uart.write_str("[FAIL] Second process address-space allocation failed\n"); halt(); }
     };
     let second_user_pid = match syscall::stage_scheduled_user_process_with_parent(
         second_user_root, Some(scheduled_process_a)
     ) {
         Ok(pid) => pid,
-        Err(_) => { uart.write_str("[FAIL] Second EL0 process staging failed\\n"); halt(); }
+        Err(_) => { uart.write_str("[FAIL] Second EL0 process staging failed\n"); halt(); }
     };
     SCHEDULED_USER_PID_SECOND.store(second_user_pid.0, core::sync::atomic::Ordering::Release);
     SCHEDULED_PARENT_PID.store(scheduled_process_a.0, core::sync::atomic::Ordering::Release);
-    uart.write_str("[ OK ] Bounded process address-space pool allocated second root\\n");
-    uart.write_str("[ OK ] Second independent EL0 process created with unique PID\\n");
-    uart.write_str("[ OK ] Parent-child process relationship assigned\\n");
-    uart.write_str("[ OK ] Two independent ELF process contexts staged\\n");
+    uart.write_str("[ OK ] Bounded process address-space pool allocated second root\n");
+    uart.write_str("[ OK ] Second independent EL0 process created with unique PID\n");
+    uart.write_str("[ OK ] Parent-child process relationship assigned\n");
+    uart.write_str("[ OK ] Two independent ELF process contexts staged\n");
 
     // 0.3.0: first independently compiled userland process.
     uart.write_str("\nStarting init...\n");
@@ -929,12 +943,12 @@ extern "C" fn scheduler_monitor() -> ! {
             uart.write_str("[ OK ] EL0 register context and SP_EL0 preserved\n");
             uart.write_str("[ OK ] User process resumed after preemption\n");
             uart.write_str("[ OK ] User process exited through SYS_EXIT with status 42\n");
-            uart.write_str("[ OK ] Multiple EL0 processes executed independently\\n");
-            uart.write_str("[ OK ] Child process exit status and parent identity verified\\n");
-            uart.write_str("[ OK ] SYS_SPAWN created an independently scheduled child\\n");
-            uart.write_str("[ OK ] SYS_WAIT blocked parent until child exit and returned status 42\\n");
-            uart.write_str("[ OK ] Parent resumed after child-exit wakeup\\n");
-            uart.write_str("[ OK ] Spawned child address-space pages reclaimed\\n");
+            uart.write_str("[ OK ] Multiple EL0 processes executed independently\n");
+            uart.write_str("[ OK ] Child process exit status and parent identity verified\n");
+            uart.write_str("[ OK ] SYS_SPAWN created an independently scheduled child\n");
+            uart.write_str("[ OK ] SYS_WAIT blocked parent until child exit and returned status 42\n");
+            uart.write_str("[ OK ] Parent resumed after child-exit wakeup\n");
+            uart.write_str("[ OK ] Spawned child address-space pages reclaimed\n");
             uart.write_str("[ OK ] Init process executed in EL0 and exited successfully\n");
             uart.write_str("[ OK ] Init launched the independently compiled service ELF\n");
             uart.write_str("[ OK ] Service process received a valid parent PID\n");

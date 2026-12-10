@@ -421,28 +421,39 @@ fn dispatch_console_call(
     if !unsafe { crate::memory::process_user_range_valid(root, user_buffer as usize, length as usize, writable) } {
         return ERR_FAULT as u64;
     }
-    let uart = crate::drivers::uart::Uart;
+    let console = match crate::drivers::find_by_name("pl011-uart0") {
+        Some(info) => info.id,
+        None => return (-19i64) as u64, // ENODEV
+    };
+    let mut buffer = [0u8; MAX_CONSOLE_IO];
     match number {
         SYS_CONSOLE_WRITE => {
             for offset in 0..length as usize {
-                let byte = unsafe { core::ptr::read_volatile((user_buffer as usize + offset) as *const u8) };
-                uart.write_byte(byte);
+                buffer[offset] = unsafe {
+                    core::ptr::read_volatile((user_buffer as usize + offset) as *const u8)
+                };
             }
-            length
+            match crate::drivers::device_write(console, &buffer[..length as usize]) {
+                Ok(count) => count as u64,
+                Err(error) => error as u64,
+            }
         }
         SYS_CONSOLE_READ => {
-            let mut count = 0usize;
-            while count < length as usize {
-                match uart.read_byte_nonblocking() {
-                    Some(byte) => {
-                        unsafe { core::ptr::write_volatile((user_buffer as usize + count) as *mut u8, byte); }
-                        count += 1;
-                        if byte == b'\n' || byte == b'\r' { break; }
+            match crate::drivers::device_read(console, &mut buffer[..length as usize]) {
+                Ok(0) => ERR_AGAIN as u64,
+                Ok(count) => {
+                    for offset in 0..count {
+                        unsafe {
+                            core::ptr::write_volatile(
+                                (user_buffer as usize + offset) as *mut u8,
+                                buffer[offset],
+                            );
+                        }
                     }
-                    None => break,
+                    count as u64
                 }
+                Err(error) => error as u64,
             }
-            if count == 0 { ERR_AGAIN as u64 } else { count as u64 }
         }
         _ => ERR_INVALID as u64,
     }
