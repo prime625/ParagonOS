@@ -94,9 +94,15 @@ impl IconContainer {
 
 /// Exercises reusable panel, button, card and icon drawing on a padded target.
 pub fn self_test() -> bool {
-    let mut pixels = [0xA5A5_A5A5u32; 40 * 32];
+    // Use a padded 48-pixel view so every component, including the icon,
+    // is drawn inside the visible area while scanline padding stays guarded.
+    const WIDTH: usize = 48;
+    const HEIGHT: usize = 32;
+    const STRIDE: usize = 56;
+    const GUARD: u32 = 0xA5A5_A5A5;
+    let mut pixels = [GUARD; STRIDE * HEIGHT];
     {
-        let Some(mut fb) = Framebuffer::new(&mut pixels, 32, 32, 40, super::PixelFormat::Xrgb8888) else { return false; };
+        let Some(mut fb) = Framebuffer::new(&mut pixels, WIDTH, HEIGHT, STRIDE, super::PixelFormat::Xrgb8888) else { return false; };
         fb.clear(Color::BLACK);
         Panel::draw(&mut fb, 1, 1, 14, 12, PanelStyle::new(
             Color { red: 20, green: 30, blue: 50 }, Color::WHITE, Color::BLACK, 3));
@@ -104,9 +110,15 @@ pub fn self_test() -> bool {
             normal: Color { red: 40, green: 70, blue: 110 }, hovered: Color::BLUE, border: Color::WHITE, radius: 3,
         }, true);
         AppCard::draw(&mut fb, 1, 16, 29, 14, Color { red: 180, green: 40, blue: 150 }, "APP", Color::WHITE, true);
-        IconContainer::draw(&mut fb, 33, 2, 6, Color::GREEN, 2, false);
+        IconContainer::draw(&mut fb, 35, 2, 6, Color::GREEN, 2, false);
     }
-    pixels[39] == 0xA5A5_A5A5 && pixels[79] == 0xA5A5_A5A5
-        && pixels[..32].iter().any(|p| *p != 0)
-        && pixels[40..72].iter().any(|p| *p != 0)
+    let padding_intact = (0..HEIGHT).all(|row| {
+        pixels[row * STRIDE + WIDTH..(row + 1) * STRIDE]
+            .iter().all(|pixel| *pixel == GUARD)
+    });
+    let panel_drawn = pixels[5 * STRIDE + 5] != 0;
+    let button_drawn = pixels[6 * STRIDE + 22] == 0x0000_00FF;
+    let card_drawn = pixels[20 * STRIDE + 5] != 0;
+    let icon_drawn = pixels[5 * STRIDE + 38] == 0x0000_FF00;
+    padding_intact && panel_drawn && button_drawn && card_drawn && icon_drawn
 }
