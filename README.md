@@ -1,6 +1,7 @@
-# ParagonOS 1.1.0 — Playful Visual Foundation
+# ParagonOS 1.1.1 — Playful Native UI Components
 
-ParagonOS 1.1.0 begins the native visual-identity phase. It integrates the supplied luminous butterfly artwork as a compact RGB565 software-rendered brand sprite, adds rounded-rectangle framebuffer drawing, and gives launcher tiles a more playful, softly rounded presentation. The existing ARM64 kernel, persistent filesystem, desktop editor, window manager, themes, and adaptive identity remain the foundation.
+ParagonOS 1.1.1 builds on the butterfly-branded visual foundation with reusable, allocation-free native panels, buttons, application cards, and icon containers. Desktop application tiles now use the shared app-card component. Rendering remains software-based and opaque; blur, alpha compositing, and GPU acceleration are not claimed. The existing ARM64 kernel, persistent filesystem, desktop editor, window manager, themes, and adaptive identity remain the foundation.
+
 
 The HTML concept is a design reference, not a runtime dependency: this milestone renders the butterfly and UI primitives directly through ParagonOS's native software framebuffer. The renderer does not yet provide browser CSS effects such as blur, alpha compositing, or GPU shaders.
 Hover feedback highlights actionable controls, and the VirtIO mouse wheel can

@@ -142,6 +142,12 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         uart.write_str("[FAIL] Paragon butterfly branding self-test failed\n");
         halt();
     }
+    if graphics::ui::self_test() {
+        uart.write_str("[ OK ] Reusable native panels, buttons, app cards, and icon components self-test passed\n");
+    } else {
+        uart.write_str("[FAIL] Native UI component self-test failed\n");
+        halt();
+    }
     if graphics::text::self_test() {
         uart.write_str("[ OK ] Built-in 5x7 bitmap font and text layout self-test passed\n");
         uart.write_str("[ OK ] Scaled glyphs, multiline layout, and clipped text rendering passed\n");

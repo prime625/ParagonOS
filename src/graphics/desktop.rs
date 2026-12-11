@@ -862,10 +862,9 @@ fn outline_scaled(fb: &mut Framebuffer<'_>, rect: Rect, color: Color) {
 
 fn draw_app_tile(fb: &mut Framebuffer<'_>, rect: Rect, label: &str, icon: Color, text: Color) {
     let tile = scaled_rect(rect, fb.width(), fb.height());
-    fb.fill_round_rect(tile.x, tile.y, tile.width, tile.height, scale_x(7, fb.width()).max(3), Color { red: 34, green: 43, blue: 78 });
-    let icon_rect = scaled_rect(Rect::new(rect.x + 9, rect.y + 13, 24, 24), fb.width(), fb.height());
-    fb.fill_round_rect(icon_rect.x, icon_rect.y, icon_rect.width, icon_rect.height, scale_x(6, fb.width()).max(2), icon);
-    text_scaled(fb, rect.x + 43, rect.y + 23, label, text, 1);
+    super::ui::AppCard::draw(
+        fb, tile.x, tile.y, tile.width, tile.height, icon, label, text, false,
+    );
 }
 
 /// Verify hover state transitions and wheel routing without touching hardware.
