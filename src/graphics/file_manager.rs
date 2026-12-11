@@ -6,6 +6,7 @@ const PATH_CAPACITY: usize = 128;
 const LIST_CAPACITY: usize = 1088;
 const VISIBLE_ROWS: usize = 7;
 const PREVIEW_CAPACITY: usize = 256;
+const EDITOR_CAPACITY: usize = 512;
 
 pub struct FileManager {
     path: [u8; PATH_CAPACITY],
@@ -17,6 +18,12 @@ pub struct FileManager {
     preview: [u8; PREVIEW_CAPACITY],
     preview_len: usize,
     status: &'static str,
+    editor_open: bool,
+    edit_path: [u8; PATH_CAPACITY],
+    edit_path_len: usize,
+    edit_buffer: [u8; EDITOR_CAPACITY],
+    edit_len: usize,
+    edit_dirty: bool,
 }
 
 impl FileManager {
@@ -27,6 +34,8 @@ impl FileManager {
             path, path_len: 1, listing: [0; LIST_CAPACITY], listing_len: 0,
             selected: 0, scroll_top: 0, preview: [0; PREVIEW_CAPACITY], preview_len: 0,
             status: "OPEN A FILE TO PREVIEW IT",
+            editor_open: false, edit_path: [0; PATH_CAPACITY], edit_path_len: 0,
+            edit_buffer: [0; EDITOR_CAPACITY], edit_len: 0, edit_dirty: false,
         }
     }
 
@@ -259,6 +268,112 @@ impl FileManager {
         }
     }
 
+    pub fn editor_open(&self) -> bool { self.editor_open }
+
+    pub fn editor_text(&self) -> &str {
+        core::str::from_utf8(&self.edit_buffer[..self.edit_len]).unwrap_or("")
+    }
+
+    /// Open the selected regular file in the bounded in-memory text editor.
+    pub fn open_editor_selected(&mut self) -> bool {
+        let Some(entry) = self.entry(self.selected) else {
+            self.status = "SELECT A FILE TO EDIT";
+            return false;
+        };
+        if entry.is_empty() || entry.last() == Some(&b'/') {
+            self.status = "FOLDERS CANNOT BE EDITED";
+            return false;
+        }
+        let mut path = [0u8; PATH_CAPACITY];
+        let Some(path_len) = self.build_child_path(entry, &mut path) else {
+            self.status = "PATH IS TOO LONG";
+            return false;
+        };
+        self.edit_buffer.fill(0);
+        match crate::fs::read(&path[..path_len], &mut self.edit_buffer) {
+            Ok(count) => {
+                self.edit_path = path;
+                self.edit_path_len = path_len;
+                self.edit_len = count;
+                self.edit_dirty = false;
+                self.editor_open = true;
+                self.status = "EDITOR OPEN - CTRL+S TO SAVE";
+                true
+            }
+            Err(_) => {
+                self.status = "UNABLE TO OPEN EDITOR";
+                false
+            }
+        }
+    }
+
+    pub fn close_editor(&mut self) {
+        if self.edit_dirty {
+            self.status = "UNSAVED CHANGES - CTRL+S BEFORE CLOSING";
+            return;
+        }
+        self.editor_open = false;
+        self.status = "EDITOR CLOSED";
+    }
+
+    /// Save the complete bounded editor buffer through ParagonFS.
+    pub fn save_editor(&mut self) -> bool {
+        if !self.editor_open || self.edit_path_len == 0 {
+            self.status = "NO FILE IS OPEN";
+            return false;
+        }
+        match crate::fs::write(&self.edit_path[..self.edit_path_len], &self.edit_buffer[..self.edit_len]) {
+            Ok(written) if written == self.edit_len => {
+                self.preview.fill(0);
+                let preview_len = self.edit_len.min(PREVIEW_CAPACITY);
+                self.preview[..preview_len].copy_from_slice(&self.edit_buffer[..preview_len]);
+                self.preview_len = preview_len;
+                self.edit_dirty = false;
+                self.status = "FILE SAVED TO PERSISTENT STORAGE";
+                true
+            }
+            _ => {
+                self.status = "SAVE FAILED - FILE UNCHANGED";
+                false
+            }
+        }
+    }
+
+    /// Handle a small, predictable US keyboard subset. The editor stores ASCII
+    /// only; unsupported keys are ignored rather than corrupting file bytes.
+    pub fn handle_editor_key(&mut self, code: u16, shift: bool, control: bool) -> bool {
+        if !self.editor_open { return false; }
+        if control && code == 31 { return self.save_editor(); } // Ctrl+S
+        if code == 14 { // Backspace
+            if self.edit_len > 0 {
+                self.edit_len -= 1;
+                self.edit_buffer[self.edit_len] = 0;
+                self.edit_dirty = true;
+                self.status = "UNSAVED EDITS - CTRL+S TO SAVE";
+            }
+            return true;
+        }
+        if code == 28 { // Enter
+            if self.edit_len < EDITOR_CAPACITY {
+                self.edit_buffer[self.edit_len] = b'\n';
+                self.edit_len += 1;
+                self.edit_dirty = true;
+                self.status = "UNSAVED EDITS - CTRL+S TO SAVE";
+            } else { self.status = "FILE LIMIT REACHED (512 BYTES)"; }
+            return true;
+        }
+        if let Some(byte) = keycode_to_ascii(code, shift) {
+            if self.edit_len < EDITOR_CAPACITY {
+                self.edit_buffer[self.edit_len] = byte;
+                self.edit_len += 1;
+                self.edit_dirty = true;
+                self.status = "UNSAVED EDITS - CTRL+S TO SAVE";
+            } else { self.status = "FILE LIMIT REACHED (512 BYTES)"; }
+            return true;
+        }
+        false
+    }
+
     pub fn self_test() -> bool {
         let mut manager = Self::new();
         if manager.path_text() != "/" || manager.entry_count() != 0
@@ -272,6 +387,9 @@ impl FileManager {
         if manager.scroll_top != 1 || manager.selected != 1 { return false; }
         manager.scroll_by(-1);
         manager.scroll_top == 0 && manager.selected == 1 && manager.entry_count() == 8
+            && keycode_to_ascii(30, false) == Some(b'a')
+            && keycode_to_ascii(30, true) == Some(b'A')
+            && keycode_to_ascii(2, false) == Some(b'1')
     }
 
     /// Exercise the real mounted filesystem without leaving test data behind.
@@ -292,7 +410,11 @@ impl FileManager {
             && manager.entry_count() == 1
             && manager.activate_entry(0)
             && manager.preview_text() == Some("Created with ParagonOS.\n");
-        let file_deleted = file_previewed && manager.delete_selected() && manager.entry_count() == 0;
+        let file_edited = file_previewed && manager.open_editor_selected()
+            && manager.handle_editor_key(30, false, false)
+            && manager.save_editor()
+            && manager.preview_text() == Some("Created with ParagonOS.\na");
+        let file_deleted = file_edited && manager.delete_selected() && manager.entry_count() == 0;
         let folder_created = file_deleted && manager.create_new_folder();
         let folder_opened = folder_created && manager.entry_count() == 1
             && manager.activate_entry(0) && manager.path_text() == "/.paragon-fm-test/new-folder-1";
@@ -302,4 +424,33 @@ impl FileManager {
         let removed = crate::fs::remove(TEST_PATH).is_ok();
         returned && removed
     }
+}
+
+
+fn keycode_to_ascii(code: u16, shift: bool) -> Option<u8> {
+    let letter = match code {
+        30 => b'a', 48 => b'b', 46 => b'c', 32 => b'd', 18 => b'e',
+        33 => b'f', 34 => b'g', 35 => b'h', 23 => b'i', 36 => b'j',
+        37 => b'k', 38 => b'l', 50 => b'm', 49 => b'n', 24 => b'o',
+        25 => b'p', 16 => b'q', 19 => b'r', 31 => b's', 20 => b't',
+        22 => b'u', 47 => b'v', 17 => b'w', 45 => b'x', 21 => b'y', 44 => b'z',
+        _ => 0,
+    };
+    if letter != 0 { return Some(if shift { letter.to_ascii_uppercase() } else { letter }); }
+    let digit = match code { 2 => b'1', 3 => b'2', 4 => b'3', 5 => b'4', 6 => b'5',
+        7 => b'6', 8 => b'7', 9 => b'8', 10 => b'9', 11 => b'0', _ => 0 };
+    if digit != 0 {
+        return Some(if shift { match digit { b'1' => b'!', b'2' => b'@', b'3' => b'#',
+            b'4' => b'$', b'5' => b'%', b'6' => b'^', b'7' => b'&', b'8' => b'*',
+            b'9' => b'(', _ => b')' } } else { digit });
+    }
+    Some(match code {
+        57 => b' ', 12 => if shift { b'_' } else { b'-' },
+        13 => if shift { b'+' } else { b'=' },
+        26 => if shift { b'{' } else { b'[' }, 27 => if shift { b'}' } else { b']' },
+        39 => if shift { b':' } else { b';' }, 40 => if shift { b'"' } else { b'\'' },
+        41 => if shift { b'~' } else { b'`' }, 43 => if shift { b'|' } else { b'\\' },
+        51 => if shift { b'<' } else { b',' }, 52 => if shift { b'>' } else { b'.' },
+        53 => if shift { b'?' } else { b'/' }, _ => return None,
+    })
 }

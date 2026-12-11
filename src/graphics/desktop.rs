@@ -111,6 +111,8 @@ pub struct Desktop {
     launcher_open: bool,
     control_center_open: bool,
     alt_down: bool,
+    shift_down: bool,
+    control_down: bool,
     preferences_enabled: bool,
     drag_offset_x: usize,
     drag_offset_y: usize,
@@ -144,6 +146,8 @@ impl Desktop {
             launcher_open: false,
             control_center_open: false,
             alt_down: false,
+            shift_down: false,
+            control_down: false,
             preferences_enabled: false,
             drag_offset_x: 0,
             drag_offset_y: 0,
@@ -203,6 +207,8 @@ impl Desktop {
     /// Key-up events are ignored except for tracking Alt modifier state.
     pub fn handle_key(&mut self, code: u16, pressed: bool) -> bool {
         if code == 56 || code == 100 { self.alt_down = pressed; return false; }
+        if code == 42 || code == 54 { self.shift_down = pressed; return false; }
+        if code == 29 || code == 97 { self.control_down = pressed; return false; }
         if !pressed { return false; }
         self.identity.note_keyboard_activity();
         if self.alt_down && code == 15 { return self.focus_next_window(); }
@@ -222,6 +228,11 @@ impl Desktop {
         }
         if self.active < self.windows.len() && self.windows[self.active].app == AppId::Files
             && self.windows[self.active].visible && !self.windows[self.active].minimized {
+            if self.files.editor_open() {
+                if code == 1 { self.files.close_editor(); return true; }
+                let _ = self.files.handle_editor_key(code, self.shift_down, self.control_down);
+                return true;
+            }
             match code {
                 103 => { self.files.move_selection(-1); return true; }
                 108 => { self.files.move_selection(1); return true; }
@@ -230,6 +241,7 @@ impl Desktop {
                 49 => { let _ = self.files.create_new_file(); return true; }   // N
                 32 => { let _ = self.files.create_new_folder(); return true; } // D
                 111 => { let _ = self.files.delete_selected(); return true; }  // Delete
+                18 => { let _ = self.files.open_editor_selected(); return true; } // E
                 _ => {}
             }
         }
@@ -776,32 +788,38 @@ impl Desktop {
         fill_scaled(fb, Rect::new(r.x + 210, r.y + 92, 1, r.height.saturating_sub(105)), line);
         text_scaled(fb, r.x + 16, r.y + 96, "NAME", muted, 1);
         text_scaled(fb, r.x + 226, r.y + 96, "PREVIEW", muted, 1);
-        let count = self.files.entry_count().min(7);
-        for row in 0..count {
-            let index = self.files.visible_index(row);
-            let y = r.y + 116 + row * 22;
-            if index == self.files.selected() || self.hovered == Some(HoverTarget::FileRow(index)) {
-                fill_scaled(fb, Rect::new(r.x + 14, y - 3, 188, 19), row_bg);
-                if self.hovered == Some(HoverTarget::FileRow(index)) {
-                    fill_scaled(fb, Rect::new(r.x + 14, y - 3, 3, 19), self.theme.palette().accent);
+        if self.files.editor_open() {
+            fill_scaled(fb, Rect::new(r.x + 14, r.y + 96, r.width - 28, r.height - 148), row_bg);
+            text_scaled(fb, r.x + 22, r.y + 106, "TEXT EDITOR  |  ASCII  |  512 BYTE LIMIT", muted, 1);
+            for (line_index, line_text) in self.files.editor_text().lines().take(7).enumerate() {
+                let visible: &str = line_text.get(..48).unwrap_or(line_text);
+                text_scaled(fb, r.x + 22, r.y + 126 + line_index * 17, visible, ink, 1);
+            }
+            text_scaled(fb, r.x + 16, r.y + r.height - 42, "CTRL+S SAVE  |  ESC CLOSE EDITOR", muted, 1);
+        } else {
+            let count = self.files.entry_count().min(7);
+            for row in 0..count {
+                let index = self.files.visible_index(row);
+                let y = r.y + 116 + row * 22;
+                if index == self.files.selected() || self.hovered == Some(HoverTarget::FileRow(index)) {
+                    fill_scaled(fb, Rect::new(r.x + 14, y - 3, 188, 19), row_bg);
+                    if self.hovered == Some(HoverTarget::FileRow(index)) {
+                        fill_scaled(fb, Rect::new(r.x + 14, y - 3, 3, 19), self.theme.palette().accent);
+                    }
+                }
+                if let Some(entry) = self.files.entry(index) {
+                    let label = core::str::from_utf8(entry).unwrap_or("?");
+                    text_scaled(fb, r.x + 22, y, label, ink, 1);
                 }
             }
-            if let Some(entry) = self.files.entry(index) {
-                let label = core::str::from_utf8(entry).unwrap_or("?");
-                text_scaled(fb, r.x + 22, y, label, ink, 1);
-            }
+            if count == 0 { text_scaled(fb, r.x + 22, r.y + 122, "EMPTY FOLDER", muted, 1); }
+            if let Some(preview) = self.files.preview_text() {
+                for (line_index, line_text) in preview.lines().take(5).enumerate() {
+                    text_scaled(fb, r.x + 226, r.y + 122 + line_index * 20, line_text, ink, 1);
+                }
+            } else { text_scaled(fb, r.x + 226, r.y + 122, "SELECT A FILE", muted, 1); }
+            text_scaled(fb, r.x + 16, r.y + r.height - 42, "E EDIT  N FILE  D FOLDER  DEL", muted, 1);
         }
-        if count == 0 {
-            text_scaled(fb, r.x + 22, r.y + 122, "EMPTY FOLDER", muted, 1);
-        }
-        if let Some(preview) = self.files.preview_text() {
-            for (line_index, line_text) in preview.lines().take(5).enumerate() {
-                text_scaled(fb, r.x + 226, r.y + 122 + line_index * 20, line_text, ink, 1);
-            }
-        } else {
-            text_scaled(fb, r.x + 226, r.y + 122, "SELECT A FILE", muted, 1);
-        }
-        text_scaled(fb, r.x + 16, r.y + r.height - 42, "N FILE  D FOLDER  DEL DELETE", muted, 1);
         text_scaled(fb, r.x + 16, r.y + r.height - 24, self.files.status(), muted, 1);
     }
 }
