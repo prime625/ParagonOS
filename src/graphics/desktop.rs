@@ -65,6 +65,12 @@ enum AppId {
     Files,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HoverTarget {
+    Launcher, WelcomeTile, FilesTile, ThemeControl, WallpaperControl,
+    Close, Maximize, Minimize, FileRow(usize), DockWelcome, DockFiles,
+}
+
 #[derive(Clone, Copy)]
 struct Window {
     bounds: Rect,
@@ -108,6 +114,7 @@ pub struct Desktop {
     theme: Theme,
     wallpaper: Wallpaper,
     identity: IdentityEngine,
+    hovered: Option<HoverTarget>,
 }
 
 impl Desktop {
@@ -137,6 +144,7 @@ impl Desktop {
             theme: Theme::Midnight,
             wallpaper: Wallpaper::DeepSpace,
             identity: IdentityEngine::new(),
+            hovered: None,
         }
     }
 
@@ -206,6 +214,7 @@ impl Desktop {
             return false;
         }
         self.identity.note_pointer_activity();
+        self.hovered = self.hit_test_hover(event.x, event.y, width, height);
         let px = event.x.saturating_mul(DESIGN_WIDTH) / width;
         let py = event.y.saturating_mul(DESIGN_HEIGHT) / height;
         self.dragging = None;
@@ -315,6 +324,64 @@ impl Desktop {
             self.open_app(AppId::Files); return true;
         }
         false
+    }
+
+    /// Update hover feedback without requiring a button press. Returns true
+    /// only when the hovered control changes, so the caller can avoid needless
+    /// framebuffer presentations while the pointer is stationary.
+    pub fn pointer_hover(&mut self, x: usize, y: usize, width: usize, height: usize) -> bool {
+        if width == 0 || height == 0 || x >= width || y >= height { return false; }
+        let next = self.hit_test_hover(x, y, width, height);
+        if next == self.hovered { return false; }
+        self.hovered = next;
+        true
+    }
+
+    fn hit_test_hover(&self, x: usize, y: usize, width: usize, height: usize) -> Option<HoverTarget> {
+        if self.launcher_open {
+            if scaled_rect(Rect::new(198, 164, 244, 48), width, height).contains(x, y) { return Some(HoverTarget::WelcomeTile); }
+            if scaled_rect(Rect::new(198, 226, 244, 48), width, height).contains(x, y) { return Some(HoverTarget::FilesTile); }
+            return None;
+        }
+        if scaled_rect(Rect::new(8, 3, 118, 23), width, height).contains(x, y) { return Some(HoverTarget::Launcher); }
+        if scaled_rect(Rect::new(28, 94, 112, 54), width, height).contains(x, y) { return Some(HoverTarget::WelcomeTile); }
+        if scaled_rect(Rect::new(28, 164, 112, 54), width, height).contains(x, y) { return Some(HoverTarget::FilesTile); }
+        if scaled_rect(Rect::new(28, 316, 112, 22), width, height).contains(x, y) { return Some(HoverTarget::ThemeControl); }
+        if scaled_rect(Rect::new(28, 342, 112, 22), width, height).contains(x, y) { return Some(HoverTarget::WallpaperControl); }
+        let order = [self.active, 1usize.saturating_sub(self.active)];
+        for index in order {
+            let window = self.windows[index];
+            if !window.visible || window.minimized { continue; }
+            let r = window.bounds;
+            if scaled_rect(Rect::new(r.x + r.width - 25, r.y + 7, 16, 16), width, height).contains(x, y) { return Some(HoverTarget::Close); }
+            if scaled_rect(Rect::new(r.x + r.width - 48, r.y + 7, 16, 16), width, height).contains(x, y) { return Some(HoverTarget::Maximize); }
+            if scaled_rect(Rect::new(r.x + r.width - 70, r.y + 7, 16, 16), width, height).contains(x, y) { return Some(HoverTarget::Minimize); }
+            if window.app == AppId::Files {
+                let px = x.saturating_mul(DESIGN_WIDTH) / width;
+                let py = y.saturating_mul(DESIGN_HEIGHT) / height;
+                let local_x = px.saturating_sub(r.x);
+                let local_y = py.saturating_sub(r.y);
+                if local_y >= 113 && local_y < 113 + 7 * 22 && local_x >= 14 && local_x < 208 {
+                    let row = (local_y - 113) / 22;
+                    let index = self.files.visible_index(row);
+                    if index < self.files.entry_count() { return Some(HoverTarget::FileRow(index)); }
+                }
+            }
+        }
+        if scaled_rect(Rect::new(270, 438, 44, 34), width, height).contains(x, y) { return Some(HoverTarget::DockWelcome); }
+        if scaled_rect(Rect::new(326, 438, 44, 34), width, height).contains(x, y) { return Some(HoverTarget::DockFiles); }
+        None
+    }
+
+    /// Route mouse-wheel movement to the active file manager. Positive wheel
+    /// values scroll upward; negative values scroll downward.
+    pub fn pointer_scroll(&mut self, delta: i32) -> bool {
+        if delta == 0 || self.active >= self.windows.len() { return false; }
+        let window = self.windows[self.active];
+        if !window.visible || window.minimized || window.app != AppId::Files { return false; }
+        self.identity.note_pointer_activity();
+        self.files.scroll_by(if delta > 0 { -3 } else { 3 });
+        true
     }
 
     /// Update a drag or resize while the left mouse button remains held.
@@ -486,6 +553,7 @@ impl Desktop {
         fill_scaled(fb, Rect::new(0, 0, DESIGN_WIDTH, 30), Color { red: 12, green: 20, blue: 34 });
         fill_scaled(fb, Rect::new(0, 29, DESIGN_WIDTH, 1), accent);
         fill_scaled(fb, Rect::new(8, 3, 118, 23), panel_light);
+        if self.hovered == Some(HoverTarget::Launcher) { fill_scaled(fb, Rect::new(8, 3, 118, 23), accent); }
         fill_scaled(fb, Rect::new(8, 3, 3, 23), accent);
         text_scaled(fb, 16, 10, "PARAGONOS  +", text, 1);
 
@@ -495,10 +563,14 @@ impl Desktop {
         text_scaled(fb, 29, 62, "LAUNCHER", muted, 1);
         draw_app_tile(fb, Rect::new(28, 94, 112, 54), "HOME", accent, text);
         draw_app_tile(fb, Rect::new(28, 164, 112, 54), "FILES", Color { red: 105, green: 139, blue: 232 }, text);
+        if self.hovered == Some(HoverTarget::WelcomeTile) { outline_scaled(fb, Rect::new(28, 94, 112, 54), accent); }
+        if self.hovered == Some(HoverTarget::FilesTile) { outline_scaled(fb, Rect::new(28, 164, 112, 54), accent); }
         fill_scaled(fb, Rect::new(28, 234, 112, 1), panel_light);
         text_scaled(fb, 29, 250, "SYSTEM", muted, 1);
         text_scaled(fb, 29, 272, "DISPLAY READY", text, 1);
         text_scaled(fb, 29, 292, "640 X 480", muted, 1);
+        if self.hovered == Some(HoverTarget::ThemeControl) { fill_scaled(fb, Rect::new(25, 313, 118, 23), panel_light); }
+        if self.hovered == Some(HoverTarget::WallpaperControl) { fill_scaled(fb, Rect::new(25, 339, 118, 23), panel_light); }
         text_scaled(fb, 29, 320, "THEME: CYCLE", text, 1);
         text_scaled(fb, 29, 346, "WALLPAPER: CYCLE", muted, 1);
         text_scaled(fb, 29, 372, "IDENTITY: F6", accent, 1);
@@ -528,6 +600,8 @@ impl Desktop {
             text_scaled(fb, 198, 140, "CHOOSE WHERE TO GO", muted, 1);
             draw_app_tile(fb, Rect::new(198, 164, 244, 48), "WELCOME", accent, text);
             draw_app_tile(fb, Rect::new(198, 226, 244, 48), "FILES", Color { red: 105, green: 139, blue: 232 }, text);
+            if self.hovered == Some(HoverTarget::WelcomeTile) { outline_scaled(fb, Rect::new(198, 164, 244, 48), accent); }
+            if self.hovered == Some(HoverTarget::FilesTile) { outline_scaled(fb, Rect::new(198, 226, 244, 48), accent); }
             text_scaled(fb, 198, 326, "F4 CLOSE  |  F6 IDENTITY", muted, 1);
         }
 
@@ -535,6 +609,8 @@ impl Desktop {
         fill_scaled(fb, Rect::new(244, 432, 152, 42), Color { red: 15, green: 25, blue: 42 });
         fill_scaled(fb, Rect::new(270, 438, 44, 30), panel_light);
         fill_scaled(fb, Rect::new(326, 438, 44, 30), panel_light);
+        if self.hovered == Some(HoverTarget::DockWelcome) { fill_scaled(fb, Rect::new(270, 438, 44, 30), accent); }
+        if self.hovered == Some(HoverTarget::DockFiles) { fill_scaled(fb, Rect::new(326, 438, 44, 30), accent); }
         fill_scaled(fb, Rect::new(281, 447, 22, 12), accent);
         fill_scaled(fb, Rect::new(337, 447, 22, 12), Color { red: 105, green: 139, blue: 232 });
         true
@@ -565,6 +641,9 @@ impl Desktop {
         fill_scaled(fb, Rect::new(r.x + r.width - 66, r.y + 14, 8, 2), muted);
         fill_scaled(fb, Rect::new(r.x + r.width - 44, r.y + 11, 8, 8), muted);
         fill_scaled(fb, Rect::new(r.x + r.width - 42, r.y + 13, 4, 4), panel_light);
+        if self.hovered == Some(HoverTarget::Minimize) { fill_scaled(fb, Rect::new(r.x + r.width - 70, r.y + 7, 16, 16), accent); }
+        if self.hovered == Some(HoverTarget::Maximize) { fill_scaled(fb, Rect::new(r.x + r.width - 48, r.y + 7, 16, 16), accent); }
+        if self.hovered == Some(HoverTarget::Close) { fill_scaled(fb, Rect::new(r.x + r.width - 25, r.y + 7, 16, 16), Color { red: 244, green: 110, blue: 116 }); }
         fill_scaled(fb, Rect::new(r.x + r.width - 8, r.y + r.height - 8, 5, 5), accent);
 
         match window.app {
@@ -599,8 +678,11 @@ impl Desktop {
         for row in 0..count {
             let index = self.files.visible_index(row);
             let y = r.y + 116 + row * 22;
-            if index == self.files.selected() {
+            if index == self.files.selected() || self.hovered == Some(HoverTarget::FileRow(index)) {
                 fill_scaled(fb, Rect::new(r.x + 14, y - 3, 188, 19), row_bg);
+                if self.hovered == Some(HoverTarget::FileRow(index)) {
+                    fill_scaled(fb, Rect::new(r.x + 14, y - 3, 3, 19), self.theme.palette().accent);
+                }
             }
             if let Some(entry) = self.files.entry(index) {
                 let label = core::str::from_utf8(entry).unwrap_or("?");
@@ -643,10 +725,30 @@ fn text_scaled(fb: &mut Framebuffer<'_>, x: usize, y: usize, value: &str, color:
     let _ = draw_text(fb, px, py, value, TextStyle::new(color).scaled(scale.max(1)));
 }
 
+fn outline_scaled(fb: &mut Framebuffer<'_>, rect: Rect, color: Color) {
+    fill_scaled(fb, Rect::new(rect.x, rect.y, rect.width, 2), color);
+    fill_scaled(fb, Rect::new(rect.x, rect.y + rect.height.saturating_sub(2), rect.width, 2), color);
+    fill_scaled(fb, Rect::new(rect.x, rect.y, 2, rect.height), color);
+    fill_scaled(fb, Rect::new(rect.x + rect.width.saturating_sub(2), rect.y, 2, rect.height), color);
+}
+
 fn draw_app_tile(fb: &mut Framebuffer<'_>, rect: Rect, label: &str, icon: Color, text: Color) {
     fill_scaled(fb, rect, Color { red: 29, green: 45, blue: 67 });
     fill_scaled(fb, Rect::new(rect.x + 9, rect.y + 13, 24, 24), icon);
     text_scaled(fb, rect.x + 43, rect.y + 23, label, text, 1);
+}
+
+/// Verify hover state transitions and wheel routing without touching hardware.
+pub fn advanced_interaction_self_test() -> bool {
+    let mut desktop = Desktop::new();
+    if !desktop.pointer_hover(12, 8, DESIGN_WIDTH, DESIGN_HEIGHT) { return false; }
+    if desktop.pointer_hover(12, 8, DESIGN_WIDTH, DESIGN_HEIGHT) { return false; }
+    if !desktop.handle_key(62, true) { return false; }
+    if !desktop.pointer_hover(220, 180, DESIGN_WIDTH, DESIGN_HEIGHT) { return false; }
+    if !desktop.handle_key(1, true) { return false; }
+    if !desktop.handle_key(60, true) { return false; }
+    if !desktop.pointer_scroll(-1) { return false; }
+    true
 }
 
 /// Draw the initial desktop into a caller-owned software framebuffer.

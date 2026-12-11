@@ -108,7 +108,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.9.7\n");
+    uart.write_str("Version: 0.9.8\n");
     uart.write_str("[ OK ] VirtIO-MMIO block device registered (virtio-blk0)\n");
     uart.write_str("Block capacity (sectors): ");
     uart.write_dec(drivers::virtio_blk::capacity_sectors() as usize);
@@ -163,6 +163,12 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     }
     if graphics::desktop::self_test() {
         uart.write_str("[ OK ] Initial desktop scene and window compositor self-test passed\n");
+        if graphics::desktop::advanced_interaction_self_test() && drivers::virtio_input::self_test() {
+            uart.write_str("[ OK ] Advanced hover and mouse-wheel interaction self-test passed\n");
+        } else {
+            uart.write_str("[FAIL] Advanced mouse interaction self-test failed\n");
+            halt();
+        }
         uart.write_str("[ OK ] Pointer hit-testing and widget dispatch self-test passed\n");
         uart.write_str("[ OK ] Window focus, drag, maximize, minimize, restore, and close self-test passed\n");
         uart.write_str("[ OK ] Window resizing and pointer capture self-test passed\n");
@@ -1223,7 +1229,11 @@ fn desktop_input_loop() -> ! {
                     cursor_x = (cursor_x as i32 + dx).clamp(0, 639) as usize;
                     cursor_y = (cursor_y as i32 + dy).clamp(0, 479) as usize;
                     changed |= desktop.pointer_move(cursor_x, cursor_y, 640, 480, left_button_down);
+                    changed |= desktop.pointer_hover(cursor_x, cursor_y, 640, 480);
                     changed = true;
+                }
+                InputEvent::PointerScroll { delta } => {
+                    changed |= desktop.pointer_scroll(delta);
                 }
                 InputEvent::PointerButton { pressed: true } => {
                     left_button_down = true;

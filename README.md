@@ -1,13 +1,10 @@
-# ParagonOS 0.9.7 — Adaptive Identity Engine
+# ParagonOS 0.9.8 — Advanced Mouse Interactions
 
-ParagonOS 0.9.7 introduces a reusable, allocation-free adaptive identity
-engine. In automatic mode, the desktop shifts its accent identity according
-to the active application context and inactivity: Files favours Focus, the
-Welcome desktop favours Explore, and 15 seconds without input favours Calm.
-RGB accent changes are interpolated over 900 ms. Press F6 to cycle Adaptive,
-Calm, Focus, and Creative modes. The identity engine is independent of the
-desktop renderer so another ParagonOS interface can reuse the same context
-and palette logic. These preferences currently last for the running session.
+ParagonOS 0.9.8 extends the adaptive desktop with richer pointer interactions.
+Hover feedback highlights actionable controls, and the VirtIO mouse wheel can
+scroll the active File Manager list. Existing window dragging, resizing,
+clicking, and animated transitions remain available. The interaction state is
+fixed-capacity and allocation-free.
 
 ## 0.9.2 — Interactive window management
 
@@ -473,3 +470,13 @@ use the shared animation tween engine over 900 ms and blend with the selected
 modes. This milestone is context-driven rather than a biometric or AI-based
 profile system; persistent preferences and richer user-defined profiles are
 reserved for later desktop integration.
+
+
+## 0.9.8 — Advanced mouse interactions
+
+The desktop now tracks hover targets and highlights launcher tiles, desktop
+shortcuts, theme and wallpaper controls, window controls, dock items, and file
+list rows. VirtIO input translates the relative mouse wheel into file-list
+scrolling while the Files application is active. Pointer movement updates hover
+feedback in the live desktop loop. All state remains fixed-capacity and
+allocation-free.

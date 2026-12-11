@@ -24,6 +24,7 @@ const EV_KEY: u16 = 1;
 const EV_REL: u16 = 2;
 const REL_X: u16 = 0;
 const REL_Y: u16 = 1;
+const REL_WHEEL: u16 = 8;
 const BTN_LEFT: u16 = 0x110;
 const KEY_A: u16 = 30;
 const KEY_ENTER: u16 = 28;
@@ -82,6 +83,7 @@ pub enum InputEvent {
     Key { code: u16, pressed: bool },
     PointerMove { dx: i32, dy: i32 },
     PointerButton { pressed: bool },
+    PointerScroll { delta: i32 },
 }
 
 #[derive(Clone, Copy)]
@@ -296,6 +298,9 @@ unsafe fn poll_device(
                 EV_KEY if keyboard && event.code != 0 => {
                     push(output, count, InputEvent::Key { code: event.code, pressed: event.value != 0 });
                 }
+                EV_REL if !keyboard && event.code == REL_WHEEL => {
+                    push(output, count, InputEvent::PointerScroll { delta: event.value });
+                }
                 EV_REL if !keyboard && (event.code == REL_X || event.code == REL_Y) => {
                     push(output, count, InputEvent::PointerMove {
                         dx: if event.code == REL_X { event.value } else { 0 },
@@ -339,9 +344,11 @@ pub fn self_test() -> bool {
     let key = InputEvent::Key { code: KEY_F2, pressed: true };
     let movement = InputEvent::PointerMove { dx: 3, dy: -2 };
     let click = InputEvent::PointerButton { pressed: true };
+    let scroll = InputEvent::PointerScroll { delta: 1 };
     key == (InputEvent::Key { code: 60, pressed: true })
         && movement == (InputEvent::PointerMove { dx: 3, dy: -2 })
         && click == (InputEvent::PointerButton { pressed: true })
+        && scroll == (InputEvent::PointerScroll { delta: 1 })
         && EV_SYN == 0
 }
 

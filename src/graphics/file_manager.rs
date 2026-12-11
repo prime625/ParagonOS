@@ -74,6 +74,17 @@ impl FileManager {
         None
     }
 
+    pub fn scroll_by(&mut self, delta: isize) {
+        let count = self.entry_count();
+        if count <= VISIBLE_ROWS { self.scroll_top = 0; return; }
+        let max_top = count - VISIBLE_ROWS;
+        self.scroll_top = if delta < 0 { self.scroll_top.saturating_sub(delta.unsigned_abs()) }
+            else { self.scroll_top.saturating_add(delta as usize).min(max_top) };
+        self.selected = self.selected.clamp(self.scroll_top, (self.scroll_top + VISIBLE_ROWS - 1).min(count - 1));
+        self.preview_len = 0;
+        self.status = "SCROLLED FILE LIST";
+    }
+
     pub fn move_selection(&mut self, delta: isize) {
         let count = self.entry_count();
         if count == 0 { self.selected = 0; return; }
@@ -144,9 +155,18 @@ impl FileManager {
     }
 
     pub fn self_test() -> bool {
-        let manager = Self::new();
-        manager.path_text() == "/" && manager.entry_count() == 0
-            && manager.selected() == 0 && manager.preview_text().is_none()
+        let mut manager = Self::new();
+        if manager.path_text() != "/" || manager.entry_count() != 0
+            || manager.selected() != 0 || manager.preview_text().is_some() {
+            return false;
+        }
+        let sample = b"item0\nitem1\nitem2\nitem3\nitem4\nitem5\nitem6\nitem7\n";
+        manager.listing[..sample.len()].copy_from_slice(sample);
+        manager.listing_len = sample.len();
+        manager.scroll_by(1);
+        if manager.scroll_top != 1 || manager.selected != 1 { return false; }
+        manager.scroll_by(-1);
+        manager.scroll_top == 0 && manager.selected == 1 && manager.entry_count() == 8
     }
 
     /// Exercise the real mounted filesystem without leaving test data behind.
