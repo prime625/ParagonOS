@@ -282,7 +282,7 @@ impl FileManager {
         let mut line = 0usize;
         let mut start = 0usize;
         for index in 0..self.edit_len {
-            if self.edit_buffer[index] == b'\\n' {
+            if self.edit_buffer[index] == b'\n' {
                 if line == wanted_line { return Some((start, index)); }
                 line += 1;
                 start = index + 1;
@@ -295,7 +295,7 @@ impl FileManager {
         let mut line = 0usize;
         let mut start = 0usize;
         for index in 0..self.edit_cursor {
-            if self.edit_buffer[index] == b'\\n' {
+            if self.edit_buffer[index] == b'\n' {
                 line += 1;
                 start = index + 1;
             }
@@ -459,7 +459,7 @@ impl FileManager {
                 }
                 return true;
             }
-            28 => { return self.insert_editor_byte(b'\\n'); }
+            28 => { return self.insert_editor_byte(b'\n'); }
             _ => {}
         }
         if let Some(byte) = keycode_to_ascii(code, shift) {
