@@ -308,11 +308,13 @@ impl Desktop {
         self.dragging = None;
         if self.launcher_open {
             if scaled_rect(Rect::new(212, 174, 216, 66), width, height).contains(event.x, event.y) {
+                self.launcher_selection = 0;
                 self.launcher_open = false;
                 self.open_app(AppId::Welcome);
                 return true;
             }
             if scaled_rect(Rect::new(212, 260, 216, 66), width, height).contains(event.x, event.y) {
+                self.launcher_selection = 1;
                 self.launcher_open = false;
                 self.open_app(AppId::Files);
                 return true;
@@ -427,15 +429,30 @@ impl Desktop {
     pub fn pointer_hover(&mut self, x: usize, y: usize, width: usize, height: usize) -> bool {
         if width == 0 || height == 0 || x >= width || y >= height { return false; }
         let next = self.hit_test_hover(x, y, width, height);
-        if next == self.hovered { return false; }
+        let mut changed = next != self.hovered;
         self.hovered = next;
-        true
+        // Hovering an Orbit Deck card also moves keyboard focus to that card,
+        // keeping mouse and keyboard selection in one shared state.
+        if self.launcher_open {
+            let selection = match next {
+                Some(HoverTarget::WelcomeTile) => Some(0),
+                Some(HoverTarget::FilesTile) => Some(1),
+                _ => None,
+            };
+            if let Some(selection) = selection {
+                if self.launcher_selection != selection {
+                    self.launcher_selection = selection;
+                    changed = true;
+                }
+            }
+        }
+        changed
     }
 
     fn hit_test_hover(&self, x: usize, y: usize, width: usize, height: usize) -> Option<HoverTarget> {
         if self.launcher_open {
-            if scaled_rect(Rect::new(198, 164, 244, 48), width, height).contains(x, y) { return Some(HoverTarget::WelcomeTile); }
-            if scaled_rect(Rect::new(198, 226, 244, 48), width, height).contains(x, y) { return Some(HoverTarget::FilesTile); }
+            if scaled_rect(Rect::new(212, 174, 216, 66), width, height).contains(x, y) { return Some(HoverTarget::WelcomeTile); }
+            if scaled_rect(Rect::new(212, 260, 216, 66), width, height).contains(x, y) { return Some(HoverTarget::FilesTile); }
             return None;
         }
         if self.control_center_open {
@@ -1044,6 +1061,19 @@ pub fn self_test() -> bool {
         || !finish_test_transition(&mut launcher, 300)
         || !launcher.handle_key(62, true) || !launcher.handle_key(1, true)
         || launcher.launcher_open
+    {
+        return false;
+    }
+
+    // Pointer hover and keyboard focus share the same Orbit Deck selection.
+    let mut pointer_selection = Desktop::new();
+    if !pointer_selection.handle_key(62, true)
+        || !pointer_selection.pointer_hover(320, 290, width, height)
+        || pointer_selection.launcher_selection != 1
+        || pointer_selection.hovered != Some(HoverTarget::FilesTile)
+        || !pointer_selection.pointer_hover(320, 205, width, height)
+        || pointer_selection.launcher_selection != 0
+        || pointer_selection.hovered != Some(HoverTarget::WelcomeTile)
     {
         return false;
     }

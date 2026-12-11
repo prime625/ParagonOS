@@ -1,4 +1,4 @@
-# ParagonOS 1.1.1 — Playful Native UI Components
+# ParagonOS 1.1.5 — Orbit Deck Pointer Selection
 
 ParagonOS 1.1.1 builds on the butterfly-branded visual foundation with reusable, allocation-free native panels, buttons, application cards, and icon containers. Desktop application tiles now use the shared app-card component. Rendering remains software-based and opaque; blur, alpha compositing, and GPU acceleration are not claimed. The existing ARM64 kernel, persistent filesystem, desktop editor, window manager, themes, and adaptive identity remain the foundation.
 
@@ -535,3 +535,17 @@ editor or arbitrary filename entry. The desktop has two built-in application
 windows, a single display, polling-based VirtIO input, and a single-core target.
 USB, audio, networking, GPU acceleration, SMP, general third-party application
 installation, and mobile hardware support remain future work.
+
+
+# ParagonOS 1.1.5 — Orbit Deck Pointer Selection
+
+The Orbit Deck now keeps mouse hover and keyboard focus synchronized. Hovering
+the Welcome or Files application card updates the selected card, including its
+existing animated emphasis. Clicking either card uses the same selection state
+and launches the chosen application. Pointer hit regions now match the rendered
+application cards, avoiding mismatches between what is visible and what
+responds to input.
+
+The implementation remains fixed-capacity and allocation-free. The desktop
+self-test checks hover transitions between both cards and confirms that the
+selection and hover target stay synchronized.
