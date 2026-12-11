@@ -109,6 +109,7 @@ pub struct Desktop {
     dragging: Option<usize>,
     resizing: Option<usize>,
     launcher_open: bool,
+    launcher_selection: u8,
     control_center_open: bool,
     alt_down: bool,
     shift_down: bool,
@@ -144,6 +145,7 @@ impl Desktop {
             dragging: None,
             resizing: None,
             launcher_open: false,
+            launcher_selection: 0,
             control_center_open: false,
             alt_down: false,
             shift_down: false,
@@ -214,8 +216,14 @@ impl Desktop {
         if self.alt_down && code == 15 { return self.focus_next_window(); }
         if self.launcher_open {
             return match code {
-                62 => { self.launcher_open = false; true }
-                1 => { self.launcher_open = false; true }
+                62 | 1 => { self.launcher_open = false; true }
+                105 | 106 => { self.launcher_selection = 1 - self.launcher_selection; true }
+                28 | 96 => {
+                    let app = if self.launcher_selection == 0 { AppId::Welcome } else { AppId::Files };
+                    self.launcher_open = false;
+                    self.open_app(app);
+                    true
+                }
                 _ => false,
             };
         }
@@ -252,7 +260,7 @@ impl Desktop {
             63 => { self.cycle_wallpaper(); true }
             64 => { self.cycle_identity(); true }
             65 => { self.control_center_open = !self.control_center_open; self.launcher_open = false; true }
-            62 => { self.launcher_open = true; self.control_center_open = false; true }
+            62 => { self.launcher_open = true; self.launcher_selection = 0; self.control_center_open = false; true }
             1 => self.close_active(),
             _ => false,
         }
@@ -295,12 +303,12 @@ impl Desktop {
         let py = event.y.saturating_mul(DESIGN_HEIGHT) / height;
         self.dragging = None;
         if self.launcher_open {
-            if scaled_rect(Rect::new(198, 164, 244, 48), width, height).contains(event.x, event.y) {
+            if scaled_rect(Rect::new(212, 174, 216, 66), width, height).contains(event.x, event.y) {
                 self.launcher_open = false;
                 self.open_app(AppId::Welcome);
                 return true;
             }
-            if scaled_rect(Rect::new(198, 226, 244, 48), width, height).contains(event.x, event.y) {
+            if scaled_rect(Rect::new(212, 260, 216, 66), width, height).contains(event.x, event.y) {
                 self.launcher_open = false;
                 self.open_app(AppId::Files);
                 return true;
@@ -688,16 +696,38 @@ impl Desktop {
         // Application launcher overlay. It is intentionally rendered last so
         // it remains readable above every application window.
         if self.launcher_open {
-            fill_scaled(fb, Rect::new(0, 30, DESIGN_WIDTH, 450), Color { red: 5, green: 10, blue: 19 });
-            fill_scaled(fb, Rect::new(170, 78, 300, 300), Color { red: 20, green: 34, blue: 55 });
-            fill_scaled(fb, Rect::new(170, 78, 300, 3), accent);
-            text_scaled(fb, 198, 104, "APPLICATIONS", text, 2);
-            text_scaled(fb, 198, 140, "CHOOSE WHERE TO GO", muted, 1);
-            draw_app_tile(fb, Rect::new(198, 164, 244, 48), "WELCOME", accent, text);
-            draw_app_tile(fb, Rect::new(198, 226, 244, 48), "FILES", Color { red: 105, green: 139, blue: 232 }, text);
-            if self.hovered == Some(HoverTarget::WelcomeTile) { outline_scaled(fb, Rect::new(198, 164, 244, 48), accent); }
-            if self.hovered == Some(HoverTarget::FilesTile) { outline_scaled(fb, Rect::new(198, 226, 244, 48), accent); }
-            text_scaled(fb, 198, 326, "F4 CLOSE  |  F6 IDENTITY", muted, 1);
+            // Orbit Deck: a spatial, rounded launcher surface with a playful
+            // pair of app cards. Selection is shared by mouse and keyboard.
+            fill_scaled(fb, Rect::new(0, 30, DESIGN_WIDTH, 450), Color { red: 5, green: 9, blue: 20 });
+            let deck = scaled_rect(Rect::new(164, 62, 312, 356), width, height);
+            super::ui::Panel::draw(fb, deck.x, deck.y, deck.width, deck.height,
+                super::ui::PanelStyle {
+                    fill: Color { red: 19, green: 29, blue: 55 },
+                    border: Color { red: 69, green: 91, blue: 143 },
+                    accent, radius: scale_x(24, width).max(8), border_width: 1,
+                });
+            let butterfly = scale_x(30, width).max(14);
+            super::branding::draw_butterfly(fb, scale_x(190, width), scale_y(84, height), butterfly);
+            text_scaled(fb, 230, 91, "ORBIT DECK", text, 2);
+            text_scaled(fb, 194, 137, "PICK A PLACE TO EXPLORE", muted, 1);
+            let orbit = Color { red: 69, green: 91, blue: 143 };
+            let dot = scale_x(7, width).max(3);
+            for (x, y, color) in [
+                (190usize, 165usize, accent),
+                (450usize, 170usize, Color { red: 105, green: 139, blue: 232 }),
+                (190usize, 355usize, Color { red: 86, green: 203, blue: 171 }),
+                (450usize, 350usize, orbit),
+            ] {
+                fb.fill_round_rect(scale_x(x, width), scale_y(y, height), dot, dot, dot / 2, color);
+            }
+            let welcome = scaled_rect(Rect::new(212, 174, 216, 66), width, height);
+            let files = scaled_rect(Rect::new(212, 260, 216, 66), width, height);
+            super::ui::AppCard::draw(fb, welcome.x, welcome.y, welcome.width, welcome.height,
+                accent, "WELCOME", text, self.launcher_selection == 0);
+            super::ui::AppCard::draw(fb, files.x, files.y, files.width, files.height,
+                Color { red: 105, green: 139, blue: 232 }, "FILES", text,
+                self.launcher_selection == 1);
+            text_scaled(fb, 204, 374, "ARROWS SELECT  ENTER OPENS  ESC CLOSES", muted, 1);
         }
 
         // Bottom dock.
@@ -955,12 +985,25 @@ pub fn self_test() -> bool {
     let mut launcher = Desktop::new();
     if !launcher.handle_key(62, true) || !launcher.launcher_open
         || !launcher.render(&mut fb)
-        || !launcher.handle_pointer(PointerEvent::press(240, 250), width, height)
+        || !launcher.handle_pointer(PointerEvent::press(240, 290), width, height)
         || launcher.launcher_open
         || launcher.active_title() != Some("FILES")
         || !finish_test_transition(&mut launcher, 300)
         || !launcher.handle_key(62, true) || !launcher.handle_key(1, true)
         || launcher.launcher_open
+    {
+        return false;
+    }
+
+    // Orbit Deck keyboard selection and Enter launch.
+    let mut orbit_keys = Desktop::new();
+    if !orbit_keys.handle_key(62, true)
+        || !orbit_keys.handle_key(106, true)
+        || orbit_keys.launcher_selection != 1
+        || !orbit_keys.handle_key(28, true)
+        || orbit_keys.launcher_open
+        || orbit_keys.active_title() != Some("FILES")
+        || !finish_test_transition(&mut orbit_keys, 300)
     {
         return false;
     }
