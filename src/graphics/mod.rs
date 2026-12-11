@@ -120,6 +120,63 @@ impl<'a> Framebuffer<'a> {
         }
     }
 
+    /// Fill a clipped rounded rectangle using an integer-only corner test.
+    /// The radius is clamped so it can never exceed half the smaller dimension.
+    pub fn fill_round_rect(
+        &mut self,
+        x: usize,
+        y: usize,
+        width: usize,
+        height: usize,
+        radius: usize,
+        color: Color,
+    ) {
+        if width == 0 || height == 0 || x >= self.width || y >= self.height { return; }
+
+        let right = x.saturating_add(width).min(self.width);
+        let bottom = y.saturating_add(height).min(self.height);
+        let radius = radius.min(width.min(height) / 2);
+        if radius == 0 {
+            self.fill_rect(x, y, width, height, color);
+            return;
+        }
+
+        let r2 = radius.saturating_mul(radius);
+        let value = self.encode(color);
+        for py in y..bottom {
+            let local_y = py - y;
+            let corner_y = if local_y < radius {
+                radius - 1 - local_y
+            } else if local_y >= height.saturating_sub(radius) {
+                local_y - height.saturating_sub(radius)
+            } else {
+                0
+            };
+
+            let row_start = py * self.stride;
+            for px in x..right {
+                let local_x = px - x;
+                let corner_x = if local_x < radius {
+                    radius - 1 - local_x
+                } else if local_x >= width.saturating_sub(radius) {
+                    local_x - width.saturating_sub(radius)
+                } else {
+                    0
+                };
+
+                let in_corner = (local_x < radius || local_x >= width.saturating_sub(radius))
+                    && (local_y < radius || local_y >= height.saturating_sub(radius));
+                if !in_corner
+                    || corner_x.saturating_mul(corner_x)
+                        .saturating_add(corner_y.saturating_mul(corner_y)) <= r2
+                {
+                    let index = row_start + px;
+                    if index < self.pixels.len() { self.pixels[index] = value; }
+                }
+            }
+        }
+    }
+
     /// Draw a clipped integer line using Bresenham's algorithm.
     pub fn draw_line(&mut self, x0: isize, y0: isize, x1: isize, y1: isize, color: Color) {
         let (mut x, mut y) = (x0, y0);
