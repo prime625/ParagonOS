@@ -23,6 +23,9 @@ pub struct FileManager {
     edit_path_len: usize,
     edit_buffer: [u8; EDITOR_CAPACITY],
     edit_len: usize,
+    edit_cursor: usize,
+    editor_top_line: usize,
+    editor_left_column: usize,
     edit_dirty: bool,
 }
 
@@ -35,7 +38,8 @@ impl FileManager {
             selected: 0, scroll_top: 0, preview: [0; PREVIEW_CAPACITY], preview_len: 0,
             status: "OPEN A FILE TO PREVIEW IT",
             editor_open: false, edit_path: [0; PATH_CAPACITY], edit_path_len: 0,
-            edit_buffer: [0; EDITOR_CAPACITY], edit_len: 0, edit_dirty: false,
+            edit_buffer: [0; EDITOR_CAPACITY], edit_len: 0, edit_cursor: 0,
+            editor_top_line: 0, editor_left_column: 0, edit_dirty: false,
         }
     }
 
@@ -274,6 +278,57 @@ impl FileManager {
         core::str::from_utf8(&self.edit_buffer[..self.edit_len]).unwrap_or("")
     }
 
+    fn line_bounds(&self, wanted_line: usize) -> Option<(usize, usize)> {
+        let mut line = 0usize;
+        let mut start = 0usize;
+        for index in 0..self.edit_len {
+            if self.edit_buffer[index] == b'\\n' {
+                if line == wanted_line { return Some((start, index)); }
+                line += 1;
+                start = index + 1;
+            }
+        }
+        if line == wanted_line { Some((start, self.edit_len)) } else { None }
+    }
+
+    fn cursor_line_column(&self) -> (usize, usize) {
+        let mut line = 0usize;
+        let mut start = 0usize;
+        for index in 0..self.edit_cursor {
+            if self.edit_buffer[index] == b'\\n' {
+                line += 1;
+                start = index + 1;
+            }
+        }
+        (line, self.edit_cursor.saturating_sub(start))
+    }
+
+    fn ensure_editor_cursor_visible(&mut self) {
+        const VISIBLE_LINES: usize = 7;
+        const VISIBLE_COLUMNS: usize = 48;
+        let (line, column) = self.cursor_line_column();
+        if line < self.editor_top_line { self.editor_top_line = line; }
+        if line >= self.editor_top_line + VISIBLE_LINES {
+            self.editor_top_line = line + 1 - VISIBLE_LINES;
+        }
+        if column < self.editor_left_column { self.editor_left_column = column; }
+        if column >= self.editor_left_column + VISIBLE_COLUMNS {
+            self.editor_left_column = column + 1 - VISIBLE_COLUMNS;
+        }
+    }
+
+    pub fn editor_visible_line(&self, row: usize) -> Option<&str> {
+        let (start, end) = self.line_bounds(self.editor_top_line.saturating_add(row))?;
+        let left = self.editor_left_column.min(end.saturating_sub(start));
+        let right = (left + 48).min(end - start);
+        core::str::from_utf8(&self.edit_buffer[start + left..start + right]).ok()
+    }
+
+    pub fn editor_cursor_position(&self) -> (usize, usize) {
+        let (line, column) = self.cursor_line_column();
+        (line.saturating_sub(self.editor_top_line), column.saturating_sub(self.editor_left_column))
+    }
+
     /// Open the selected regular file in the bounded in-memory text editor.
     pub fn open_editor_selected(&mut self) -> bool {
         let Some(entry) = self.entry(self.selected) else {
@@ -295,6 +350,10 @@ impl FileManager {
                 self.edit_path = path;
                 self.edit_path_len = path_len;
                 self.edit_len = count;
+                self.edit_cursor = count;
+                self.editor_top_line = 0;
+                self.editor_left_column = 0;
+                self.ensure_editor_cursor_visible();
                 self.edit_dirty = false;
                 self.editor_open = true;
                 self.status = "EDITOR OPEN - CTRL+S TO SAVE";
@@ -339,36 +398,72 @@ impl FileManager {
         }
     }
 
-    /// Handle a small, predictable US keyboard subset. The editor stores ASCII
-    /// only; unsupported keys are ignored rather than corrupting file bytes.
+    fn mark_editor_changed(&mut self) {
+        self.edit_dirty = true;
+        self.status = "UNSAVED EDITS - CTRL+S TO SAVE";
+        self.ensure_editor_cursor_visible();
+    }
+
+    fn insert_editor_byte(&mut self, byte: u8) -> bool {
+        if self.edit_len >= EDITOR_CAPACITY {
+            self.status = "FILE LIMIT REACHED (512 BYTES)";
+            return false;
+        }
+        for index in (self.edit_cursor..self.edit_len).rev() {
+            self.edit_buffer[index + 1] = self.edit_buffer[index];
+        }
+        self.edit_buffer[self.edit_cursor] = byte;
+        self.edit_len += 1;
+        self.edit_cursor += 1;
+        self.mark_editor_changed();
+        true
+    }
+
+    fn move_editor_vertical(&mut self, down: bool) {
+        let (line, column) = self.cursor_line_column();
+        let target_line = if down { line.saturating_add(1) } else { line.saturating_sub(1) };
+        if let Some((start, end)) = self.line_bounds(target_line) {
+            self.edit_cursor = start + column.min(end - start);
+            self.ensure_editor_cursor_visible();
+        }
+    }
+
+    /// Handle editing and navigation using Linux input keycodes. The editor
+    /// remains byte-oriented and accepts printable US-ASCII only.
     pub fn handle_editor_key(&mut self, code: u16, shift: bool, control: bool) -> bool {
         if !self.editor_open { return false; }
-        if control && code == 31 { return self.save_editor(); } // Ctrl+S
-        if code == 14 { // Backspace
-            if self.edit_len > 0 {
-                self.edit_len -= 1;
-                self.edit_buffer[self.edit_len] = 0;
-                self.edit_dirty = true;
-                self.status = "UNSAVED EDITS - CTRL+S TO SAVE";
+        if control && code == 31 { return self.save_editor(); }
+        match code {
+            105 => { self.edit_cursor = self.edit_cursor.saturating_sub(1); self.ensure_editor_cursor_visible(); return true; }
+            106 => { self.edit_cursor = (self.edit_cursor + 1).min(self.edit_len); self.ensure_editor_cursor_visible(); return true; }
+            103 => { self.move_editor_vertical(false); return true; }
+            108 => { self.move_editor_vertical(true); return true; }
+            102 => { let (line, _) = self.cursor_line_column(); if let Some((start, _)) = self.line_bounds(line) { self.edit_cursor = start; } self.ensure_editor_cursor_visible(); return true; }
+            107 => { let (line, _) = self.cursor_line_column(); if let Some((_, end)) = self.line_bounds(line) { self.edit_cursor = end; } self.ensure_editor_cursor_visible(); return true; }
+            14 => {
+                if self.edit_cursor > 0 {
+                    for index in self.edit_cursor..self.edit_len { self.edit_buffer[index - 1] = self.edit_buffer[index]; }
+                    self.edit_len -= 1;
+                    self.edit_cursor -= 1;
+                    self.edit_buffer[self.edit_len] = 0;
+                    self.mark_editor_changed();
+                }
+                return true;
             }
-            return true;
-        }
-        if code == 28 { // Enter
-            if self.edit_len < EDITOR_CAPACITY {
-                self.edit_buffer[self.edit_len] = b'\n';
-                self.edit_len += 1;
-                self.edit_dirty = true;
-                self.status = "UNSAVED EDITS - CTRL+S TO SAVE";
-            } else { self.status = "FILE LIMIT REACHED (512 BYTES)"; }
-            return true;
+            111 => {
+                if self.edit_cursor < self.edit_len {
+                    for index in self.edit_cursor + 1..self.edit_len { self.edit_buffer[index - 1] = self.edit_buffer[index]; }
+                    self.edit_len -= 1;
+                    self.edit_buffer[self.edit_len] = 0;
+                    self.mark_editor_changed();
+                }
+                return true;
+            }
+            28 => { return self.insert_editor_byte(b'\\n'); }
+            _ => {}
         }
         if let Some(byte) = keycode_to_ascii(code, shift) {
-            if self.edit_len < EDITOR_CAPACITY {
-                self.edit_buffer[self.edit_len] = byte;
-                self.edit_len += 1;
-                self.edit_dirty = true;
-                self.status = "UNSAVED EDITS - CTRL+S TO SAVE";
-            } else { self.status = "FILE LIMIT REACHED (512 BYTES)"; }
+            let _ = self.insert_editor_byte(byte);
             return true;
         }
         false
@@ -390,6 +485,28 @@ impl FileManager {
             && keycode_to_ascii(30, false) == Some(b'a')
             && keycode_to_ascii(30, true) == Some(b'A')
             && keycode_to_ascii(2, false) == Some(b'1')
+            && Self::editor_navigation_self_test()
+    }
+
+    fn editor_navigation_self_test() -> bool {
+        let mut editor = Self::new();
+        editor.editor_open = true;
+        let sample = b"abc\ndef";
+        editor.edit_buffer[..sample.len()].copy_from_slice(sample);
+        editor.edit_len = sample.len();
+        editor.edit_cursor = 1;
+        let inserted = editor.handle_editor_key(46, false, false);
+        let after_insert = &editor.edit_buffer[..editor.edit_len] == b"acbc\ndef";
+        let moved = editor.handle_editor_key(105, false, false)
+            && editor.handle_editor_key(111, false, false);
+        let after_delete = &editor.edit_buffer[..editor.edit_len] == b"abc\ndef";
+        let home_end = editor.handle_editor_key(102, false, false)
+            && editor.edit_cursor == 0
+            && editor.handle_editor_key(107, false, false)
+            && editor.edit_cursor == 3;
+        let vertical = editor.handle_editor_key(108, false, false)
+            && editor.cursor_line_column() == (1, 3);
+        inserted && after_insert && moved && after_delete && home_end && vertical
     }
 
     /// Exercise the real mounted filesystem without leaving test data behind.

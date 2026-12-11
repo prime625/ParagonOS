@@ -791,11 +791,16 @@ impl Desktop {
         if self.files.editor_open() {
             fill_scaled(fb, Rect::new(r.x + 14, r.y + 96, r.width - 28, r.height - 148), row_bg);
             text_scaled(fb, r.x + 22, r.y + 106, "TEXT EDITOR  |  ASCII  |  512 BYTE LIMIT", muted, 1);
-            for (line_index, line_text) in self.files.editor_text().lines().take(7).enumerate() {
-                let visible: &str = line_text.get(..48).unwrap_or(line_text);
-                text_scaled(fb, r.x + 22, r.y + 126 + line_index * 17, visible, ink, 1);
+            for line_index in 0..7 {
+                if let Some(line_text) = self.files.editor_visible_line(line_index) {
+                    text_scaled(fb, r.x + 22, r.y + 126 + line_index * 17, line_text, ink, 1);
+                }
             }
-            text_scaled(fb, r.x + 16, r.y + r.height - 42, "CTRL+S SAVE  |  ESC CLOSE EDITOR", muted, 1);
+            let (cursor_row, cursor_column) = self.files.editor_cursor_position();
+            if cursor_row < 7 && cursor_column < 48 {
+                fill_scaled(fb, Rect::new(r.x + 22 + cursor_column * 8, r.y + 125 + cursor_row * 17, 1, 12), self.theme.palette().accent);
+            }
+            text_scaled(fb, r.x + 16, r.y + r.height - 42, "ARROWS MOVE  HOME/END  DEL  CTRL+S SAVE", muted, 1);
         } else {
             let count = self.files.entry_count().min(7);
             for row in 0..count {

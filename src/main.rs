@@ -98,7 +98,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         uart.write_str("[ OK ] Persistent VFS file survived reboot\\n");
     }
     if graphics::file_manager::FileManager::filesystem_self_test() {
-        uart.write_str("[ OK ] File manager browse, create, edit, preview, and safe-delete integration test passed\n");
+        uart.write_str("[ OK ] File manager browse, create, advanced editor, preview, and safe-delete integration test passed\n");
     } else {
         uart.write_str("[FAIL] File manager filesystem integration test failed\n");
         halt();
@@ -108,7 +108,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 1.0.1\n");
+    uart.write_str("Version: 1.0.2\n");
     uart.write_str("[ OK ] VirtIO-MMIO block device registered (virtio-blk0)\n");
     uart.write_str("Block capacity (sectors): ");
     uart.write_dec(drivers::virtio_blk::capacity_sectors() as usize);
@@ -181,7 +181,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         uart.write_str("[ OK ] Animated window open, close, minimize, maximize, and restore passed\n");
         uart.write_str("[ OK ] Application launcher keyboard toggle and selection self-test passed\n");
         uart.write_str("[ OK ] Control Center appearance controls and Alt+Tab task switching self-test passed\n");
-        uart.write_str("[ OK ] Filesystem-backed file manager model self-test passed\n");
+        uart.write_str("[ OK ] Filesystem-backed file manager and editor navigation self-test passed\n");
     } else {
         uart.write_str("[FAIL] Graphical desktop environment self-test failed; stage=");
         uart.write_dec(graphics::desktop::self_test_stage());

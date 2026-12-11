@@ -1,6 +1,6 @@
-# ParagonOS 1.0.1 — Desktop Text Editor
+# ParagonOS 1.0.2 — Advanced Desktop Text Editor
 
-ParagonOS 1.0.1 builds on the first usable QEMU ARM64 desktop milestone with a bounded, persistent text editor. It combines the persistent filesystem, graphical shell, window management, launcher, file manager, themes, adaptive identity, and saved desktop preferences.
+ParagonOS 1.0.2 builds on the first usable QEMU ARM64 desktop with an improved persistent text editor featuring cursor navigation, insertion, deletion, and scrolling through longer files. It combines the persistent filesystem, graphical shell, window management, launcher, file manager, themes, adaptive identity, and saved desktop preferences.
 Hover feedback highlights actionable controls, and the VirtIO mouse wheel can
 scroll the active File Manager list. Existing window dragging, resizing,
 clicking, and animated transitions remain available. The interaction state is
