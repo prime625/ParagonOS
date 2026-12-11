@@ -130,11 +130,12 @@ jobs:
           echo "QEMU observation-window exit status: $qemu_status"
 
           required_markers=(
-            "Version: 1.0.2"
+            "Version: 1.1.0"
             "[ OK ] VirtIO keyboard event queue initialized"
             "[ OK ] VirtIO relative mouse event queue initialized"
             "[ OK ] Keyboard, mouse, and normalized input event self-test passed"
             "[ OK ] Desktop keyboard and mouse event loop started"
+            "[ OK ] Paragon butterfly branding sprite and rendering self-test passed"
             "[ OK ] Built-in 5x7 bitmap font and text layout self-test passed"
             "[ OK ] Scaled glyphs, multiline layout, and clipped text rendering passed"
             "[ OK ] Animation tween, easing, spring, color, geometry, and timeline self-tests passed"

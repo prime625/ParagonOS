@@ -108,7 +108,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 1.0.2\n");
+    uart.write_str("Version: 1.1.0\n");
     uart.write_str("[ OK ] VirtIO-MMIO block device registered (virtio-blk0)\n");
     uart.write_str("Block capacity (sectors): ");
     uart.write_dec(drivers::virtio_blk::capacity_sectors() as usize);
@@ -134,6 +134,12 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         uart.write_str("[ OK ] RGB/BGR pixel formats, clipping, stride, and primitives passed\n");
     } else {
         uart.write_str("[FAIL] Software framebuffer foundation self-test failed\n");
+        halt();
+    }
+    if graphics::branding::self_test() {
+        uart.write_str("[ OK ] Paragon butterfly branding sprite and rendering self-test passed\n");
+    } else {
+        uart.write_str("[FAIL] Paragon butterfly branding self-test failed\n");
         halt();
     }
     if graphics::text::self_test() {

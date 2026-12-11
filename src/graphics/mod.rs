@@ -12,6 +12,7 @@ pub mod file_manager;
 pub mod theme;
 pub mod identity;
 pub mod preferences;
+pub mod branding;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PixelFormat {

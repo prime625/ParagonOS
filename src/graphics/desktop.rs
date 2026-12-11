@@ -645,7 +645,9 @@ impl Desktop {
         fill_scaled(fb, Rect::new(8, 3, 118, 23), panel_light);
         if self.hovered == Some(HoverTarget::Launcher) { fill_scaled(fb, Rect::new(8, 3, 118, 23), accent); }
         fill_scaled(fb, Rect::new(8, 3, 3, 23), accent);
-        text_scaled(fb, 16, 10, "PARAGONOS  +", text, 1);
+        let brand_size = scale_x(18, width).max(12);
+        super::branding::draw_butterfly(fb, scale_x(12, width), scale_y(5, height), brand_size);
+        text_scaled(fb, 34, 10, "PARAGON OS", text, 1);
 
         // Launcher rail and app shortcuts.
         fill_scaled(fb, Rect::new(16, 48, 136, 342), panel);
@@ -859,8 +861,10 @@ fn outline_scaled(fb: &mut Framebuffer<'_>, rect: Rect, color: Color) {
 }
 
 fn draw_app_tile(fb: &mut Framebuffer<'_>, rect: Rect, label: &str, icon: Color, text: Color) {
-    fill_scaled(fb, rect, Color { red: 29, green: 45, blue: 67 });
-    fill_scaled(fb, Rect::new(rect.x + 9, rect.y + 13, 24, 24), icon);
+    let tile = scaled_rect(rect, fb.width(), fb.height());
+    fb.fill_round_rect(tile.x, tile.y, tile.width, tile.height, scale_x(7, fb.width()).max(3), Color { red: 34, green: 43, blue: 78 });
+    let icon_rect = scaled_rect(Rect::new(rect.x + 9, rect.y + 13, 24, 24), fb.width(), fb.height());
+    fb.fill_round_rect(icon_rect.x, icon_rect.y, icon_rect.width, icon_rect.height, scale_x(6, fb.width()).max(2), icon);
     text_scaled(fb, rect.x + 43, rect.y + 23, label, text, 1);
 }
 
