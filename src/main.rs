@@ -108,7 +108,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 1.1.3\n");
+    uart.write_str("Version: 1.1.4\n");
     uart.write_str("[ OK ] VirtIO-MMIO block device registered (virtio-blk0)\n");
     uart.write_str("Block capacity (sectors): ");
     uart.write_dec(drivers::virtio_blk::capacity_sectors() as usize);
@@ -192,6 +192,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         uart.write_str("[ OK ] Window resizing and pointer capture self-test passed\n");
         uart.write_str("[ OK ] Animated window open, close, minimize, maximize, and restore passed\n");
         uart.write_str("[ OK ] Application launcher keyboard toggle and selection self-test passed\n");
+        uart.write_str("[ OK ] Butterfly launcher expansion and contraction animation self-test passed\n");
         uart.write_str("[ OK ] Control Center appearance controls and Alt+Tab task switching self-test passed\n");
         uart.write_str("[ OK ] Filesystem-backed file manager and editor navigation self-test passed\n");
     } else {

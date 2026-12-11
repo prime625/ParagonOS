@@ -130,7 +130,7 @@ jobs:
           echo "QEMU observation-window exit status: $qemu_status"
 
           required_markers=(
-            "Version: 1.1.3"
+            "Version: 1.1.4"
             "[ OK ] VirtIO keyboard event queue initialized"
             "[ OK ] VirtIO relative mouse event queue initialized"
             "[ OK ] Keyboard, mouse, and normalized input event self-test passed"
@@ -147,6 +147,7 @@ jobs:
             "[ OK ] Window resizing and pointer capture self-test passed"
             "[ OK ] Animated window open, close, minimize, maximize, and restore passed"
             "[ OK ] Application launcher keyboard toggle and selection self-test passed"
+            "[ OK ] Butterfly launcher expansion and contraction animation self-test passed"
             "[ OK ] Filesystem-backed file manager and editor navigation self-test passed"
             "[ OK ] Desktop theme palettes and wallpaper presets self-test passed"
             "[ OK ] Adaptive identity profiles, context selection, and color transitions self-test passed"
@@ -383,7 +384,7 @@ jobs:
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-1.1.3
+          name: paragonos-1.1.4
           path: build-output/
           if-no-files-found: error
           retention-days: 14

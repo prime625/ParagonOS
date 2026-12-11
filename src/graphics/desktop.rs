@@ -111,6 +111,7 @@ pub struct Desktop {
     launcher_open: bool,
     launcher_selection: u8,
     launcher_phase_ms: u32,
+    launcher_progress_ms: u32,
     control_center_open: bool,
     alt_down: bool,
     shift_down: bool,
@@ -148,6 +149,7 @@ impl Desktop {
             launcher_open: false,
             launcher_selection: 0,
             launcher_phase_ms: 0,
+            launcher_progress_ms: 0,
             control_center_open: false,
             alt_down: false,
             shift_down: false,
@@ -558,8 +560,15 @@ impl Desktop {
         if delta_ms == 0 { return false; }
         let mut changed = self.identity.advance(delta_ms);
         if self.launcher_open {
+            self.launcher_progress_ms = self.launcher_progress_ms.saturating_add(delta_ms).min(260);
             self.launcher_phase_ms = self.launcher_phase_ms.wrapping_add(delta_ms) % 1_600;
             changed = true;
+        } else if self.launcher_progress_ms > 0 {
+            self.launcher_progress_ms = self.launcher_progress_ms.saturating_sub(delta_ms);
+            changed = true;
+        }
+        if !self.launcher_open && self.launcher_progress_ms > 0 {
+            self.launcher_phase_ms = self.launcher_phase_ms.wrapping_add(delta_ms) % 1_600;
         }
         for index in 0..self.windows.len() {
             let Some(mut transition) = self.windows[index].transition else { continue; };
@@ -587,7 +596,9 @@ impl Desktop {
     }
 
     pub fn has_active_animations(&self) -> bool {
-        self.launcher_open || self.windows.iter().any(|window| window.transition.is_some())
+        self.launcher_open && self.launcher_progress_ms < 260
+            || !self.launcher_open && self.launcher_progress_ms > 0
+            || self.windows.iter().any(|window| window.transition.is_some())
     }
 
     fn open_app(&mut self, app: AppId) {
@@ -702,19 +713,29 @@ impl Desktop {
 
         // Application launcher overlay. It is intentionally rendered last so
         // it remains readable above every application window.
-        if self.launcher_open {
-            // Orbit Deck: a spatial, rounded launcher surface with a playful
-            // pair of app cards. Selection is shared by mouse and keyboard.
+        if self.launcher_progress_ms > 0 {
+            // The supplied butterfly is the launcher seed: it grows from the
+            // top-left brand mark into the full Orbit Deck, then contracts back.
+            let progress = self.launcher_progress_ms.min(260) as usize;
+            let eased = progress * progress * (780 - 2 * progress) / (260 * 260);
             fill_scaled(fb, Rect::new(0, 30, DESIGN_WIDTH, 450), Color { red: 5, green: 9, blue: 20 });
-            let deck = scaled_rect(Rect::new(164, 62, 312, 356), width, height);
+            let deck_w = 312 * eased / 260;
+            let deck_h = 356 * eased / 260;
+            let deck_x = 320usize.saturating_sub(deck_w / 2);
+            let deck_y = 240usize.saturating_sub(deck_h / 2);
+            let deck = scaled_rect(Rect::new(deck_x, deck_y, deck_w.max(1), deck_h.max(1)), width, height);
             super::ui::Panel::draw(fb, deck.x, deck.y, deck.width, deck.height,
                 super::ui::PanelStyle {
                     fill: Color { red: 19, green: 29, blue: 55 },
                     border: Color { red: 69, green: 91, blue: 143 },
                     accent, radius: scale_x(24, width).max(8), border_width: 1,
                 });
-            let butterfly = scale_x(30, width).max(14);
-            super::branding::draw_butterfly(fb, scale_x(190, width), scale_y(84, height), butterfly);
+            let butterfly_size = (8 + 22 * eased / 260).max(8);
+            let butterfly_x = 12 + (190usize.saturating_sub(12)) * eased / 260;
+            let butterfly_y = 5 + (84usize.saturating_sub(5)) * eased / 260;
+            let butterfly = scale_x(butterfly_size, width).max(6);
+            super::branding::draw_butterfly(fb, scale_x(butterfly_x, width), scale_y(butterfly_y, height), butterfly);
+            if progress >= 110 {
             text_scaled(fb, 230, 91, "ORBIT DECK", text, 2);
             text_scaled(fb, 194, 137, "PICK A PLACE TO EXPLORE", muted, 1);
             let orbit = Color { red: 69, green: 91, blue: 143 };
@@ -742,6 +763,7 @@ impl Desktop {
                 Color { red: 105, green: 139, blue: 232 }, "FILES", text,
                 self.launcher_selection == 1);
             text_scaled(fb, 204, 374, "ARROWS SELECT  ENTER OPENS  ESC CLOSES", muted, 1);
+            }
         }
 
         // Bottom dock.
@@ -1034,6 +1056,23 @@ pub fn self_test() -> bool {
         || orbit_animation.launcher_phase_ms != 100
         || orbit_position(0) == orbit_position(100)
         || !orbit_animation.render(&mut fb)
+    {
+        return false;
+    }
+
+    // Butterfly-to-deck expansion and reverse contraction are both timed.
+    let mut launcher_motion = Desktop::new();
+    if !launcher_motion.handle_key(62, true)
+        || launcher_motion.launcher_progress_ms != 0
+        || !launcher_motion.advance_animations(130)
+        || launcher_motion.launcher_progress_ms != 130
+        || !launcher_motion.render(&mut fb)
+        || !launcher_motion.handle_key(1, true)
+        || !launcher_motion.advance_animations(65)
+        || launcher_motion.launcher_progress_ms != 65
+        || !launcher_motion.advance_animations(100)
+        || launcher_motion.launcher_progress_ms != 0
+        || launcher_motion.has_active_animations()
     {
         return false;
     }
