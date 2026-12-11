@@ -81,6 +81,7 @@ struct Window {
     visible: bool,
     minimized: bool,
     maximized: bool,
+    workspace: u8,
     restore_bounds: Rect,
     transition: Option<RectTween>,
     completion: Completion,
@@ -98,6 +99,7 @@ const EMPTY_WINDOW: Window = Window {
     visible: false,
     minimized: false,
     maximized: false,
+    workspace: 0,
     restore_bounds: Rect::new(0, 0, 0, 0),
     transition: None,
     completion: Completion::None,
@@ -126,6 +128,7 @@ pub struct Desktop {
     identity: IdentityEngine,
     living_wallpaper: LivingWallpaper,
     hovered: Option<HoverTarget>,
+    spatial: super::spatial_workspace::SpatialWorkspace,
 }
 
 impl Desktop {
@@ -139,6 +142,7 @@ impl Desktop {
                     visible: true,
                     minimized: false,
                     maximized: false,
+                    workspace: 0,
                     restore_bounds: Rect::new(178, 82, 430, 310),
                     transition: None,
                     completion: Completion::None,
@@ -165,12 +169,13 @@ impl Desktop {
             identity: IdentityEngine::new(),
             living_wallpaper: LivingWallpaper::new(),
             hovered: None,
+            spatial: super::spatial_workspace::SpatialWorkspace::new(),
         }
     }
 
     pub fn active_title(&self) -> Option<&'static str> {
         self.windows.get(self.active)
-            .filter(|window| window.visible && !window.minimized)
+            .filter(|window| window.visible && !window.minimized && window.workspace == self.spatial.active())
             .map(|window| window.title)
     }
 
@@ -209,7 +214,7 @@ impl Desktop {
 
     fn focus_next_window(&mut self) -> bool {
         let next = 1usize.saturating_sub(self.active);
-        if self.windows[next].visible && !self.windows[next].minimized {
+        if self.windows[next].visible && !self.windows[next].minimized && self.windows[next].workspace == self.spatial.active() {
             self.active = next;
             self.identity.set_files_context(self.windows[next].app == AppId::Files);
             true
@@ -228,6 +233,23 @@ impl Desktop {
         if code == 29 || code == 97 { self.control_down = pressed; return false; }
         if !pressed { return false; }
         self.identity.note_keyboard_activity();
+        if self.control_down && self.alt_down {
+            match code {
+                105 => return self.switch_workspace_previous(),
+                106 => return self.switch_workspace_next(),
+                _ => {}
+            }
+        }
+        if code == 66 { self.spatial.toggle_overview(); return true; }
+        if self.spatial.overview_open() {
+            return match code {
+                1 | 66 => { self.spatial.close_overview(); true }
+                105 => { self.spatial.select((self.spatial.active() + 2) % 3); self.activate_workspace_window(); true }
+                106 => { self.spatial.next(); self.activate_workspace_window(); true }
+                28 | 96 => { self.spatial.close_overview(); true }
+                _ => false,
+            };
+        }
         if self.alt_down && code == 15 { return self.focus_next_window(); }
         if self.launcher_open {
             return match code {
@@ -281,6 +303,25 @@ impl Desktop {
         }
     }
 
+    fn switch_workspace_next(&mut self) -> bool {
+        if !self.spatial.next() { return false; }
+        self.activate_workspace_window(); true
+    }
+    fn switch_workspace_previous(&mut self) -> bool {
+        if !self.spatial.previous() { return false; }
+        self.activate_workspace_window(); true
+    }
+    fn activate_workspace_window(&mut self) {
+        if self.windows[self.active].workspace != self.spatial.active()
+            || !self.windows[self.active].visible || self.windows[self.active].minimized {
+            if let Some(index) = self.windows.iter().position(|w| w.visible && !w.minimized && w.workspace == self.spatial.active()) {
+                self.active = index;
+                self.identity.set_files_context(self.windows[index].app == AppId::Files);
+            }
+        }
+        self.dragging = None; self.resizing = None;
+    }
+
     fn close_active(&mut self) -> bool {
         if self.active >= self.windows.len() { return false; }
         if !self.windows[self.active].visible || self.windows[self.active].minimized {
@@ -317,6 +358,18 @@ impl Desktop {
         let px = event.x.saturating_mul(DESIGN_WIDTH) / width;
         let py = event.y.saturating_mul(DESIGN_HEIGHT) / height;
         self.dragging = None;
+        if self.spatial.overview_open() {
+            for id in 0..3u8 {
+                let card = scaled_rect(Rect::new(92 + id as usize * 154, 174, 140, 118), width, height);
+                if card.contains(event.x, event.y) { self.spatial.select(id); self.activate_workspace_window(); return true; }
+            }
+            self.spatial.close_overview(); return true;
+        }
+        for id in 0..3u8 {
+            if scaled_rect(Rect::new(400 + id as usize * 46, 3, 42, 23), width, height).contains(event.x, event.y) {
+                self.spatial.select(id); self.activate_workspace_window(); return true;
+            }
+        }
         if self.launcher_open {
             if scaled_rect(Rect::new(212, 174, 216, 66), width, height).contains(event.x, event.y) {
                 self.launcher_selection = 0;
@@ -363,7 +416,7 @@ impl Desktop {
         let order = [self.active, 1usize.saturating_sub(self.active)];
         for index in order {
             let window = self.windows[index];
-            if !window.visible || window.minimized { continue; }
+            if !window.visible || window.minimized || window.workspace != self.spatial.active() { continue; }
             let r = window.bounds;
             let bounds = scaled_rect(r, width, height);
             let close = scaled_rect(Rect::new(r.x + r.width - 25, r.y + 7, 16, 16), width, height);
@@ -481,7 +534,7 @@ impl Desktop {
         let order = [self.active, 1usize.saturating_sub(self.active)];
         for index in order {
             let window = self.windows[index];
-            if !window.visible || window.minimized { continue; }
+            if !window.visible || window.minimized || window.workspace != self.spatial.active() { continue; }
             let r = window.bounds;
             if scaled_rect(Rect::new(r.x + r.width - 25, r.y + 7, 16, 16), width, height).contains(x, y) { return Some(HoverTarget::Close); }
             if scaled_rect(Rect::new(r.x + r.width - 48, r.y + 7, 16, 16), width, height).contains(x, y) { return Some(HoverTarget::Maximize); }
@@ -587,6 +640,7 @@ impl Desktop {
     pub fn advance_animations(&mut self, delta_ms: u32) -> bool {
         if delta_ms == 0 { return false; }
         let mut changed = self.identity.advance(delta_ms);
+        changed |= self.spatial.advance(delta_ms);
         changed |= self.living_wallpaper.advance(delta_ms);
         if self.launcher_open {
             self.launcher_progress_ms = self.launcher_progress_ms.saturating_add(delta_ms).min(260);
@@ -627,6 +681,7 @@ impl Desktop {
     pub fn has_active_animations(&self) -> bool {
         self.launcher_open && self.launcher_progress_ms < 260
             || !self.launcher_open && self.launcher_progress_ms > 0
+            || self.spatial.transition_ms() > 0
             || self.windows.iter().any(|window| window.transition.is_some())
     }
 
@@ -640,6 +695,7 @@ impl Desktop {
         // whenever an app is opened so visibility checks, titles, and later
         // lifecycle operations refer to the actual application.
         self.windows[index].app = app;
+        self.windows[index].workspace = self.spatial.active();
         self.windows[index].title = match app {
             AppId::Welcome => "WELCOME TO PARAGONOS",
             AppId::Files => "FILES",
@@ -735,6 +791,13 @@ impl Desktop {
         text_scaled(fb, 29, 382, self.identity.profile_name(), muted, 1);
         let active_label = self.active_title().unwrap_or("DESKTOP");
         text_scaled(fb, 188, 10, active_label, muted, 1);
+        for id in 0..3u8 {
+            let x = 400 + id as usize * 46;
+            let selected = self.spatial.active() == id;
+            fill_scaled(fb, Rect::new(x, 3, 42, 23), if selected { accent } else { panel_light });
+            let label = match id { 0 => "HOME", 1 => "MAKE", _ => "GO" };
+            text_scaled(fb, x + 7, 10, label, if selected { Color::WHITE } else { text }, 1);
+        }
         fill_scaled(fb, Rect::new(548, 3, 84, 23), panel_light);
         if self.hovered == Some(HoverTarget::SystemButton) { fill_scaled(fb, Rect::new(548, 3, 84, 23), accent); }
         text_scaled(fb, 562, 10, "CONTROL", text, 1);
@@ -815,6 +878,25 @@ impl Desktop {
         fill_scaled(fb, Rect::new(281, 447, 22, 12), if self.active == 0 && self.windows[0].visible && !self.windows[0].minimized { accent } else { Color { red: 105, green: 139, blue: 232 } });
         fill_scaled(fb, Rect::new(337, 447, 22, 12), if self.active == 1 && self.windows[1].visible && !self.windows[1].minimized { accent } else { Color { red: 105, green: 139, blue: 232 } });
 
+        if self.spatial.overview_open() {
+            fill_scaled(fb, Rect::new(0, 30, DESIGN_WIDTH, 450), Color { red: 5, green: 8, blue: 18 });
+            text_scaled(fb, 232, 104, "YOUR SPACES", text, 2);
+            text_scaled(fb, 212, 132, "CHOOSE A PLACE TO CONTINUE", muted, 1);
+            for id in 0..3u8 {
+                let x = 92 + id as usize * 154;
+                let active = self.spatial.active() == id;
+                let tint = match id { 0 => Color { red: 61, green: 117, blue: 190 }, 1 => Color { red: 147, green: 73, blue: 178 }, _ => Color { red: 35, green: 151, blue: 137 } };
+                fill_scaled(fb, Rect::new(x, 174, 140, 118), panel);
+                fill_scaled(fb, Rect::new(x, 174, 140, 5), tint);
+                fill_scaled(fb, Rect::new(x + 12, 190, 116, 62), tint);
+                if active { outline_scaled(fb, Rect::new(x - 2, 172, 144, 122), accent); }
+                let name = super::spatial_workspace::SpatialWorkspace::info(id).map(|w| w.name).unwrap_or("SPACE");
+                text_scaled(fb, x + 14, 266, name, text, 1);
+            }
+            text_scaled(fb, 236, 330, "CTRL + ALT + ARROWS TO TRAVEL", muted, 1);
+            text_scaled(fb, 266, 352, "F8 CLOSES OVERVIEW", muted, 1);
+        }
+
         if self.control_center_open {
             fill_scaled(fb, Rect::new(0, 30, DESIGN_WIDTH, 450), Color { red: 5, green: 10, blue: 19 });
             fill_scaled(fb, Rect::new(178, 82, 284, 286), panel);
@@ -849,7 +931,7 @@ impl Desktop {
         accent: Color,
     ) {
         let Some(window) = self.windows.get(index).copied() else { return; };
-        if !window.visible || window.minimized { return; }
+        if !window.visible || window.minimized || window.workspace != self.spatial.active() { return; }
         let r = window.bounds;
         fill_scaled(fb, Rect::new(r.x + 5, r.y + 7, r.width, r.height), Color { red: 7, green: 12, blue: 22 });
         fill_scaled(fb, r, Color { red: 226, green: 234, blue: 244 });
@@ -1007,6 +1089,18 @@ pub fn advanced_interaction_self_test() -> bool {
     let _ = desktop.handle_key(56, true); // modifier state is recorded even when not consumed
     if !desktop.handle_key(15, true) || desktop.active_title() != Some("WELCOME TO PARAGONOS") { return false; }
     let _ = desktop.handle_key(56, false);
+    let _ = desktop.handle_key(29, true);
+    let _ = desktop.handle_key(56, true);
+    if !desktop.handle_key(106, true) || desktop.spatial.active() != 1 { return false; }
+    if !desktop.handle_key(66, true) || !desktop.spatial.overview_open() { return false; }
+    if !desktop.handle_pointer(PointerEvent::press(320, 220), DESIGN_WIDTH, DESIGN_HEIGHT)
+        || desktop.spatial.active() != 1 || desktop.spatial.overview_open() { return false; }
+    if !desktop.handle_key(60, true) || desktop.active_title() != Some("FILES")
+        || !desktop.advance_animations(300) { return false; }
+    if !desktop.handle_key(105, true) || desktop.spatial.active() != 0
+        || desktop.active_title() != Some("WELCOME TO PARAGONOS") { return false; }
+    if !desktop.handle_key(106, true) || desktop.spatial.active() != 1
+        || desktop.active_title() != Some("FILES") { return false; }
     true
 }
 
@@ -1025,7 +1119,7 @@ fn finish_test_transition(desktop: &mut Desktop, elapsed_ms: u32) -> bool {
 /// transition cannot invalidate a later, unrelated input assertion.
 pub fn self_test() -> bool {
     SELF_TEST_STAGE.store(1, Ordering::Release);
-    if !FileManager::self_test() || !super::identity::self_test()
+    if !super::spatial_workspace::self_test() || !FileManager::self_test() || !super::identity::self_test()
         || !super::living_wallpaper::self_test() { return false; }
     // Static storage keeps this test independent of the small boot stack.
     let pixels = unsafe {

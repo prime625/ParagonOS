@@ -1,4 +1,6 @@
-# ParagonOS 2.1.0 — Living Wallpapers
+# ParagonOS 2.2.0 — Spatial Workspace
+
+ParagonOS 2.2.0 builds on Living Wallpapers 2.1.0 and adds three native spatial workspaces: Home, Create, and Explore. Each window belongs to the workspace where it is opened. The workspace strip provides direct switching, while the overview presents all spaces as selectable cards. Keyboard navigation uses Ctrl+Alt+Left/Right, and F8 opens or closes the overview. Workspace changes use the existing time-based desktop update loop. The implementation is fixed-capacity and allocation-free.
 
 ParagonOS 2.1.0 builds on the ARM64 kernel, persistent filesystem, native desktop, and Adaptive Identity engine. The living wallpaper layer adds animated aurora ribbons, drifting particles, and a subtle identity-aware ambient glow using the existing software framebuffer.
 

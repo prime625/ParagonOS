@@ -108,7 +108,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 2.1.0\n");
+    uart.write_str("Version: 2.2.0\n");
     uart.write_str("[ OK ] VirtIO-MMIO block device registered (virtio-blk0)\n");
     uart.write_str("Block capacity (sectors): ");
     uart.write_dec(drivers::virtio_blk::capacity_sectors() as usize);
@@ -179,6 +179,12 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         uart.write_str("[FAIL] Living Wallpaper 2.1 self-test failed\n");
         halt();
     }
+    if graphics::spatial_workspace::self_test() {
+        uart.write_str("[ OK ] Spatial workspace navigation, overview, and transition self-test passed\n");
+    } else {
+        uart.write_str("[FAIL] Spatial workspace self-test failed\n");
+        halt();
+    }
     if graphics::preferences::self_test() {
         uart.write_str("[ OK ] Persistent desktop preference save/load/checksum test passed\n");
     } else {
@@ -201,6 +207,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         uart.write_str("[ OK ] Butterfly launcher expansion and contraction animation self-test passed\n");
         uart.write_str("[ OK ] Orbit Deck pointer hover and keyboard selection synchronization passed\n");
         uart.write_str("[ OK ] Control Center appearance controls and Alt+Tab task switching self-test passed\n");
+        uart.write_str("[ OK ] Three-space workspace switching and spatial overview interaction passed\n");
         uart.write_str("[ OK ] Filesystem-backed file manager and editor navigation self-test passed\n");
     } else {
         uart.write_str("[FAIL] Graphical desktop environment self-test failed; stage=");

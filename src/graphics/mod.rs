@@ -15,6 +15,7 @@ pub mod living_wallpaper;
 pub mod preferences;
 pub mod branding;
 pub mod ui;
+pub mod spatial_workspace;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PixelFormat {
