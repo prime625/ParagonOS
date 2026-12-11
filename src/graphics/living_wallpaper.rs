@@ -5,6 +5,10 @@
 
 use super::{Color, Framebuffer};
 
+// Keep the 64x48 test framebuffer out of the 16 KiB boot stack. This test runs
+// during early kernel startup, before the normal desktop task context exists.
+static mut TEST_PIXELS: [u32; 64 * 48] = [0; 64 * 48];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WallpaperEffects {
     pub aurora: bool,
@@ -122,23 +126,38 @@ fn dim(color: Color) -> Color {
 pub fn self_test() -> bool {
     let mut effect = LivingWallpaper::new();
     if effect.phase_ms() != 0 || !effect.advance(125) || effect.phase_ms() != 125 { return false; }
-    let mut pixels = [0u32; 64 * 48];
+
+    // Use static test storage: two 64x48 u32 arrays (the framebuffer and its
+    // previous-state copy) would exceed the kernel's 16 KiB boot stack.
+    let pixels = unsafe {
+        core::slice::from_raw_parts_mut(
+            core::ptr::addr_of_mut!(TEST_PIXELS) as *mut u32,
+            64 * 48,
+        )
+    };
     {
-        let mut fb = match Framebuffer::new(&mut pixels, 64, 48, 64, super::PixelFormat::Xrgb8888) {
+        let mut fb = match Framebuffer::new(pixels, 64, 48, 64, super::PixelFormat::Xrgb8888) {
             Some(fb) => fb, None => return false,
         };
         fb.clear(Color::BLACK);
         effect.render(&mut fb, Color { red: 60, green: 180, blue: 220 });
     }
     if pixels.iter().all(|pixel| *pixel == 0) { return false; }
+
     effect.set_effects(WallpaperEffects::disabled());
-    let before = pixels;
+    let before = pixel_checksum(pixels);
     if effect.advance(100) { return false; }
     {
-        let mut fb = match Framebuffer::new(&mut pixels, 64, 48, 64, super::PixelFormat::Xrgb8888) {
+        let mut fb = match Framebuffer::new(pixels, 64, 48, 64, super::PixelFormat::Xrgb8888) {
             Some(fb) => fb, None => return false,
         };
         effect.render(&mut fb, Color::WHITE);
     }
-    pixels == before
+    pixel_checksum(pixels) == before
+}
+
+fn pixel_checksum(pixels: &[u32]) -> u64 {
+    pixels.iter().fold(0xcbf2_9ce4_8422_2325u64, |hash, pixel| {
+        (hash ^ *pixel as u64).wrapping_mul(0x0000_0100_0000_01B3)
+    })
 }
