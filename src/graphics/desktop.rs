@@ -671,9 +671,19 @@ impl Desktop {
         if width < 32 || height < 24 { return false; }
 
         // Render the selected wallpaper as a deterministic software gradient.
+        let ambient = self.identity.atmosphere();
         for y in 0..height {
             for x in 0..width {
-                let _ = fb.put_pixel(x, y, self.wallpaper.color_at(x, y, width, height));
+                let base = self.wallpaper.color_at(x, y, width, height);
+                // A restrained identity tint lets the environment change mood
+                // without flattening the selected wallpaper or theme.
+                let weight = 10u16 + ((y.saturating_mul(5) / height.max(1)) as u16).min(5);
+                let color = Color {
+                    red: ((base.red as u16 * (20 - weight) + ambient.red as u16 * weight) / 20) as u8,
+                    green: ((base.green as u16 * (20 - weight) + ambient.green as u16 * weight) / 20) as u8,
+                    blue: ((base.blue as u16 * (20 - weight) + ambient.blue as u16 * weight) / 20) as u8,
+                };
+                let _ = fb.put_pixel(x, y, color);
             }
         }
         let palette = self.theme.palette();

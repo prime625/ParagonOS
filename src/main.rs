@@ -108,7 +108,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 1.1.5\n");
+    uart.write_str("Version: 2.0.0\n");
     uart.write_str("[ OK ] VirtIO-MMIO block device registered (virtio-blk0)\n");
     uart.write_str("Block capacity (sectors): ");
     uart.write_dec(drivers::virtio_blk::capacity_sectors() as usize);
@@ -168,9 +168,9 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         halt();
     }
     if graphics::identity::self_test() {
-        uart.write_str("[ OK ] Adaptive identity profiles, context selection, and color transitions self-test passed\n");
+        uart.write_str("[ OK ] Adaptive Identity 2.0 modes, context adaptation, ambient tint, and color transitions self-test passed\n");
     } else {
-        uart.write_str("[FAIL] Adaptive identity engine self-test failed\n");
+        uart.write_str("[FAIL] Adaptive Identity 2.0 engine self-test failed\n");
         halt();
     }
     if graphics::preferences::self_test() {

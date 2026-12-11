@@ -130,7 +130,7 @@ jobs:
           echo "QEMU observation-window exit status: $qemu_status"
 
           required_markers=(
-            "Version: 1.1.5"
+            "Version: 2.0.0"
             "[ OK ] VirtIO keyboard event queue initialized"
             "[ OK ] VirtIO relative mouse event queue initialized"
             "[ OK ] Keyboard, mouse, and normalized input event self-test passed"
@@ -151,7 +151,7 @@ jobs:
             "[ OK ] Orbit Deck pointer hover and keyboard selection synchronization passed"
             "[ OK ] Filesystem-backed file manager and editor navigation self-test passed"
             "[ OK ] Desktop theme palettes and wallpaper presets self-test passed"
-            "[ OK ] Adaptive identity profiles, context selection, and color transitions self-test passed"
+            "[ OK ] Adaptive Identity 2.0 modes, context adaptation, ambient tint, and color transitions self-test passed"
             "[ OK ] Persistent desktop preference save/load/checksum test passed"
             "[ OK ] Control Center appearance controls and Alt+Tab task switching self-test passed"
             "[ OK ] ParagonOS graphical desktop presented to display"
@@ -385,7 +385,7 @@ jobs:
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-1.1.5
+          name: paragonos-2.0.0
           path: build-output/
           if-no-files-found: error
           retention-days: 14

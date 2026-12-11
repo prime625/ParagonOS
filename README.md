@@ -1,4 +1,4 @@
-# ParagonOS 1.1.5 — Orbit Deck Pointer Selection
+# ParagonOS 2.0.0 — Orbit Deck Pointer Selection
 
 ParagonOS 1.1.1 builds on the butterfly-branded visual foundation with reusable, allocation-free native panels, buttons, application cards, and icon containers. Desktop application tiles now use the shared app-card component. Rendering remains software-based and opaque; blur, alpha compositing, and GPU acceleration are not claimed. The existing ARM64 kernel, persistent filesystem, desktop editor, window manager, themes, and adaptive identity remain the foundation.
 
@@ -537,7 +537,7 @@ USB, audio, networking, GPU acceleration, SMP, general third-party application
 installation, and mobile hardware support remain future work.
 
 
-# ParagonOS 1.1.5 — Orbit Deck Pointer Selection
+# ParagonOS 2.0.0 — Orbit Deck Pointer Selection
 
 The Orbit Deck now keeps mouse hover and keyboard focus synchronized. Hovering
 the Welcome or Files application card updates the selected card, including its
@@ -549,3 +549,16 @@ responds to input.
 The implementation remains fixed-capacity and allocation-free. The desktop
 self-test checks hover transitions between both cards and confirms that the
 selection and hover target stay synchronized.
+
+
+## ParagonOS 2.0.0 — Adaptive Identity
+
+The 2.0 identity foundation adds explicit Explore, Focus, Unwind, and Play
+identities while retaining Adaptive, Calm, and Creative. Each identity has a
+distinct accent signature that transitions smoothly and contributes a subtle
+ambient tint to the desktop wallpaper. Adaptive mode continues to respond to
+the active file-management context and prolonged inactivity. Identity mode
+indices 0–3 remain stable so existing 1.x desktop preference records continue
+to load; the new modes use indices 4–6.
+
+The engine remains allocation-free and uses the existing software compositor.
