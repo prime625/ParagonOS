@@ -163,6 +163,13 @@ pub fn init(entries: [TaskEntry; INITIAL_TASK_COUNT]) -> bool {
             return false;
         }
         let tasks = addr_of_mut!(TASKS) as *mut TaskControlBlock;
+        // Reset the complete task table before installing the boot-time
+        // kernel tasks. User slots must start as Unused; relying only on the
+        // static initializer can preserve stale entries if init is reused
+        // during early bring-up or a future scheduler restart path.
+        for index in 0..INTERNAL_TASK_COUNT {
+            tasks.add(index).write(TaskControlBlock::EMPTY);
+        }
         for index in 0..INITIAL_TASK_COUNT {
             tasks.add(index).write(TaskControlBlock {
                 context: build_context(index, entries[index]),
