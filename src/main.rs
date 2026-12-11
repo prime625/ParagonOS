@@ -108,7 +108,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.9.5\n");
+    uart.write_str("Version: 0.9.6\n");
     uart.write_str("[ OK ] VirtIO-MMIO block device registered (virtio-blk0)\n");
     uart.write_str("Block capacity (sectors): ");
     uart.write_dec(drivers::virtio_blk::capacity_sectors() as usize);
@@ -147,6 +147,12 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         uart.write_str("[ OK ] Animation tween, easing, spring, color, geometry, and timeline self-tests passed\n");
     } else {
         uart.write_str("[FAIL] Animation engine self-test failed\n");
+        halt();
+    }
+    if graphics::theme::self_test() {
+        uart.write_str("[ OK ] Desktop theme palettes and wallpaper presets self-test passed\n");
+    } else {
+        uart.write_str("[FAIL] Desktop theme and wallpaper self-test failed\n");
         halt();
     }
     if graphics::desktop::self_test() {

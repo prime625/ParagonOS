@@ -8,6 +8,7 @@ use super::{Color, Framebuffer};
 use super::animation::{Easing, RectTween};
 use super::text::{draw_text, TextStyle};
 use super::file_manager::FileManager;
+use super::theme::{Theme, Wallpaper};
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 const DESIGN_WIDTH: usize = 640;
@@ -103,6 +104,8 @@ pub struct Desktop {
     drag_offset_x: usize,
     drag_offset_y: usize,
     files: FileManager,
+    theme: Theme,
+    wallpaper: Wallpaper,
 }
 
 impl Desktop {
@@ -129,6 +132,8 @@ impl Desktop {
             drag_offset_x: 0,
             drag_offset_y: 0,
             files: FileManager::new(),
+            theme: Theme::Midnight,
+            wallpaper: Wallpaper::DeepSpace,
         }
     }
 
@@ -166,6 +171,8 @@ impl Desktop {
         match code {
             59 => { self.open_app(AppId::Welcome); true }
             60 => { self.open_app(AppId::Files); true }
+            61 => { self.theme = self.theme.next(); true }
+            63 => { self.wallpaper = self.wallpaper.next(); true }
             62 => { self.launcher_open = true; true }
             1 => self.close_active(),
             _ => false,
@@ -221,6 +228,12 @@ impl Desktop {
         }
         if scaled_rect(Rect::new(28, 94, 112, 54), width, height).contains(event.x, event.y) {
             self.open_app(AppId::Welcome); return true;
+        }
+        if scaled_rect(Rect::new(28, 316, 112, 22), width, height).contains(event.x, event.y) {
+            self.theme = self.theme.next(); return true;
+        }
+        if scaled_rect(Rect::new(28, 342, 112, 22), width, height).contains(event.x, event.y) {
+            self.wallpaper = self.wallpaper.next(); return true;
         }
 
         // Test the visually topmost window first (the active window is rendered last).
@@ -441,28 +454,24 @@ impl Desktop {
         let height = fb.height();
         if width < 32 || height < 24 { return false; }
 
-        // Atmospheric two-tone wallpaper, built from clipped horizontal bands.
+        // Render the selected wallpaper as a deterministic software gradient.
         for y in 0..height {
-            let t = y.saturating_mul(100) / height.max(1);
-            let color = Color {
-                red: (10 + t / 5) as u8,
-                green: (20 + t / 3) as u8,
-                blue: (42 + t / 2) as u8,
-            };
-            fb.fill_rect(0, y, width, 1, color);
+            for x in 0..width {
+                let _ = fb.put_pixel(x, y, self.wallpaper.color_at(x, y, width, height));
+            }
         }
-        let accent = Color { red: 36, green: 184, blue: 218 };
-        let panel = Color { red: 19, green: 31, blue: 51 };
-        let panel_light = Color { red: 31, green: 48, blue: 72 };
-        let text = Color { red: 232, green: 240, blue: 250 };
-        let muted = Color { red: 151, green: 174, blue: 198 };
+        let palette = self.theme.palette();
+        let accent = palette.accent;
+        let panel = palette.panel;
+        let panel_light = palette.panel_light;
+        let text = palette.text;
+        let muted = palette.muted;
 
         fill_scaled(fb, Rect::new(0, 0, DESIGN_WIDTH, 30), Color { red: 12, green: 20, blue: 34 });
         fill_scaled(fb, Rect::new(0, 29, DESIGN_WIDTH, 1), accent);
         fill_scaled(fb, Rect::new(8, 3, 118, 23), panel_light);
         fill_scaled(fb, Rect::new(8, 3, 3, 23), accent);
         text_scaled(fb, 16, 10, "PARAGONOS  +", text, 1);
-        text_scaled(fb, 472, 10, "ADAPTIVE IDENTITY", muted, 1);
 
         // Launcher rail and app shortcuts.
         fill_scaled(fb, Rect::new(16, 48, 136, 342), panel);
@@ -474,6 +483,10 @@ impl Desktop {
         text_scaled(fb, 29, 250, "SYSTEM", muted, 1);
         text_scaled(fb, 29, 272, "DISPLAY READY", text, 1);
         text_scaled(fb, 29, 292, "640 X 480", muted, 1);
+        text_scaled(fb, 29, 320, "THEME: CYCLE", text, 1);
+        text_scaled(fb, 29, 346, "WALLPAPER: CYCLE", muted, 1);
+        text_scaled(fb, 472, 10, self.theme.name(), muted, 1);
+        text_scaled(fb, 526, 10, self.wallpaper.name(), muted, 1);
 
         // Desktop identity mark behind the windows.
         fill_scaled(fb, Rect::new(194, 48, 10, 10), accent);
@@ -525,7 +538,8 @@ impl Desktop {
         fill_scaled(fb, Rect::new(r.x + 5, r.y + 7, r.width, r.height), Color { red: 7, green: 12, blue: 22 });
         fill_scaled(fb, r, Color { red: 226, green: 234, blue: 244 });
         fill_scaled(fb, Rect::new(r.x + 1, r.y + 1, r.width - 2, 30), panel);
-        fill_scaled(fb, Rect::new(r.x + 1, r.y + 31, r.width - 2, r.height - 32), Color { red: 230, green: 237, blue: 246 });
+        let palette = self.theme.palette();
+        fill_scaled(fb, Rect::new(r.x + 1, r.y + 31, r.width - 2, r.height - 32), palette.window_body);
         text_scaled(fb, r.x + 14, r.y + 12, window.title, text, 1);
         fill_scaled(fb, Rect::new(r.x + r.width - 70, r.y + 7, 16, 16), panel_light);
         fill_scaled(fb, Rect::new(r.x + r.width - 48, r.y + 7, 16, 16), panel_light);
@@ -537,12 +551,12 @@ impl Desktop {
 
         match window.app {
             AppId::Welcome => {
-                text_scaled(fb, r.x + 22, r.y + 56, "WELCOME TO PARAGONOS", Color { red: 28, green: 45, blue: 68 }, 2);
-                text_scaled(fb, r.x + 22, r.y + 91, "YOUR SPACE. YOUR FLOW.", Color { red: 65, green: 91, blue: 125 }, 1);
-                fill_scaled(fb, Rect::new(r.x + 22, r.y + 116, r.width - 44, 1), Color { red: 194, green: 207, blue: 223 });
-                text_scaled(fb, r.x + 22, r.y + 137, "GRAPHICAL SHELL ONLINE", Color { red: 34, green: 65, blue: 94 }, 1);
-                text_scaled(fb, r.x + 22, r.y + 159, "WINDOW COMPOSITOR READY", Color { red: 65, green: 91, blue: 125 }, 1);
-                text_scaled(fb, r.x + 22, r.y + 181, "BUILT FOR ADAPTIVE IDENTITY", Color { red: 65, green: 91, blue: 125 }, 1);
+                text_scaled(fb, r.x + 22, r.y + 56, "WELCOME TO PARAGONOS", palette.window_ink, 2);
+                text_scaled(fb, r.x + 22, r.y + 91, "YOUR SPACE. YOUR FLOW.", palette.window_muted, 1);
+                fill_scaled(fb, Rect::new(r.x + 22, r.y + 116, r.width - 44, 1), palette.line);
+                text_scaled(fb, r.x + 22, r.y + 137, "GRAPHICAL SHELL ONLINE", palette.window_ink, 1);
+                text_scaled(fb, r.x + 22, r.y + 159, "WINDOW COMPOSITOR READY", palette.window_muted, 1);
+                text_scaled(fb, r.x + 22, r.y + 181, "BUILT FOR ADAPTIVE IDENTITY", palette.window_muted, 1);
                 fill_scaled(fb, Rect::new(r.x + 22, r.y + 222, 142, 34), accent);
                 text_scaled(fb, r.x + 37, r.y + 235, "EXPLORE FILES", Color::WHITE, 1);
             }
@@ -551,10 +565,11 @@ impl Desktop {
     }
 
     fn render_file_manager(&self, fb: &mut Framebuffer<'_>, r: Rect) {
-        let ink = Color { red: 28, green: 45, blue: 68 };
-        let muted = Color { red: 83, green: 105, blue: 132 };
-        let line = Color { red: 194, green: 207, blue: 223 };
-        let row_bg = Color { red: 214, green: 225, blue: 239 };
+        let palette = self.theme.palette();
+        let ink = palette.window_ink;
+        let muted = palette.window_muted;
+        let line = palette.line;
+        let row_bg = palette.row;
         text_scaled(fb, r.x + 16, r.y + 48, "LOCATION", muted, 1);
         fill_scaled(fb, Rect::new(r.x + 14, r.y + 64, 382, 22), row_bg);
         let path = self.files.path_text();
@@ -647,12 +662,25 @@ pub fn self_test() -> bool {
     if !initial.render(&mut fb) || fb.encoded_pixel_at(0, 0).unwrap_or(0) == 0 {
         return false;
     }
-
     SELF_TEST_STAGE.store(2, Ordering::Release);
+    // Theme and wallpaper cycles update palette and wallpaper rendering.
+    let mut appearance = Desktop::new();
+    let before = fb.encoded_pixel_at(0, 0).unwrap_or(0);
+    if !appearance.handle_key(61, true) || !appearance.handle_key(63, true)
+        || !appearance.render(&mut fb)
+        || fb.encoded_pixel_at(0, 0).unwrap_or(0) == before
+        || !super::theme::self_test()
+    { return false; }
+    let theme_click = PointerEvent::press(70, 325);
+    let wallpaper_click = PointerEvent::press(70, 350);
+    if !appearance.handle_pointer(theme_click, DESIGN_WIDTH, DESIGN_HEIGHT)
+        || !appearance.handle_pointer(wallpaper_click, DESIGN_WIDTH, DESIGN_HEIGHT)
+    { return false; }
+
+    SELF_TEST_STAGE.store(3, Ordering::Release);
     let width = DESIGN_WIDTH;
     let height = DESIGN_HEIGHT;
 
-    SELF_TEST_STAGE.store(3, Ordering::Release);
     // Keyboard launch and Escape-close transitions.
     let mut keyboard = Desktop::new();
     if !keyboard.handle_key(60, true)
