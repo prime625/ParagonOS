@@ -507,17 +507,32 @@ pub fn create_user_task_with_arg(
     address_space_root: usize,
     initial_arg: u64,
 ) -> Option<usize> {
-    if entry == 0 || user_stack_top == 0 || address_space_root == 0
-        || address_space_root % crate::memory::FRAME_SIZE != 0
-        || crate::process::state(process_id) != Some(crate::process::ProcessState::Ready)
-        || crate::process::address_space_root(process_id) != Some(address_space_root)
-    { return None; }
+    let uart = crate::drivers::uart::Uart;
+    if entry == 0 { uart.write_str("[ TASK-DBG ] rejected: zero ELF entry\n"); return None; }
+    if user_stack_top == 0 { uart.write_str("[ TASK-DBG ] rejected: zero user stack\n"); return None; }
+    if address_space_root == 0 { uart.write_str("[ TASK-DBG ] rejected: zero address-space root\n"); return None; }
+    if address_space_root % crate::memory::FRAME_SIZE != 0 { uart.write_str("[ TASK-DBG ] rejected: unaligned address-space root\n"); return None; }
+    if crate::process::state(process_id) != Some(crate::process::ProcessState::Ready) { uart.write_str("[ TASK-DBG ] rejected: process is not Ready\n"); return None; }
+    if crate::process::address_space_root(process_id) != Some(address_space_root) { uart.write_str("[ TASK-DBG ] rejected: process/root mismatch\n"); return None; }
     let daif = disable_irq();
     let created = unsafe {
         if !INITIALIZED {
+            uart.write_str("[ TASK-DBG ] rejected: scheduler not initialized\n");
             None
         } else {
             let tasks = addr_of_mut!(TASKS) as *mut TaskControlBlock;
+            uart.write_str("[ TASK-DBG ] user slots 3..7 states:");
+            for index in INITIAL_TASK_COUNT..MAX_TASKS {
+                let state = (*tasks.add(index)).state;
+                uart.write_str(match state {
+                    TaskState::Ready => " READY",
+                    TaskState::Running => " RUNNING",
+                    TaskState::Blocked => " BLOCKED",
+                    TaskState::Exited => " EXITED",
+                    TaskState::Unused => " UNUSED",
+                });
+            }
+            uart.write_str("\n");
             let mut slot = None;
             let mut reused_exited = false;
             // User processes must never recycle the three boot-time kernel
@@ -556,6 +571,7 @@ pub fn create_user_task_with_arg(
                     REUSED_TASK_SLOTS.fetch_add(1, Ordering::AcqRel);
                 }
             }
+            if slot.is_none() { uart.write_str("[ TASK-DBG ] no reusable user task slot found\n"); }
             slot
         }
     };
