@@ -110,6 +110,7 @@ pub struct Desktop {
     resizing: Option<usize>,
     launcher_open: bool,
     launcher_selection: u8,
+    launcher_phase_ms: u32,
     control_center_open: bool,
     alt_down: bool,
     shift_down: bool,
@@ -146,6 +147,7 @@ impl Desktop {
             resizing: None,
             launcher_open: false,
             launcher_selection: 0,
+            launcher_phase_ms: 0,
             control_center_open: false,
             alt_down: false,
             shift_down: false,
@@ -260,7 +262,7 @@ impl Desktop {
             63 => { self.cycle_wallpaper(); true }
             64 => { self.cycle_identity(); true }
             65 => { self.control_center_open = !self.control_center_open; self.launcher_open = false; true }
-            62 => { self.launcher_open = true; self.launcher_selection = 0; self.control_center_open = false; true }
+            62 => { self.launcher_open = true; self.launcher_selection = 0; self.launcher_phase_ms = 0; self.control_center_open = false; true }
             1 => self.close_active(),
             _ => false,
         }
@@ -318,6 +320,7 @@ impl Desktop {
         }
         if scaled_rect(Rect::new(8, 3, 118, 23), width, height).contains(event.x, event.y) {
             self.launcher_open = true;
+            self.launcher_phase_ms = 0;
             self.control_center_open = false;
             return true;
         }
@@ -554,6 +557,10 @@ impl Desktop {
     pub fn advance_animations(&mut self, delta_ms: u32) -> bool {
         if delta_ms == 0 { return false; }
         let mut changed = self.identity.advance(delta_ms);
+        if self.launcher_open {
+            self.launcher_phase_ms = self.launcher_phase_ms.wrapping_add(delta_ms) % 1_600;
+            changed = true;
+        }
         for index in 0..self.windows.len() {
             let Some(mut transition) = self.windows[index].transition else { continue; };
             self.windows[index].bounds = transition.advance(delta_ms);
@@ -580,7 +587,7 @@ impl Desktop {
     }
 
     pub fn has_active_animations(&self) -> bool {
-        self.windows.iter().any(|window| window.transition.is_some())
+        self.launcher_open || self.windows.iter().any(|window| window.transition.is_some())
     }
 
     fn open_app(&mut self, app: AppId) {
@@ -712,16 +719,23 @@ impl Desktop {
             text_scaled(fb, 194, 137, "PICK A PLACE TO EXPLORE", muted, 1);
             let orbit = Color { red: 69, green: 91, blue: 143 };
             let dot = scale_x(7, width).max(3);
-            for (x, y, color) in [
-                (190usize, 165usize, accent),
-                (450usize, 170usize, Color { red: 105, green: 139, blue: 232 }),
-                (190usize, 355usize, Color { red: 86, green: 203, blue: 171 }),
-                (450usize, 350usize, orbit),
+            // Three independently phased markers travel around the deck. The
+            // path is interpolated with integer arithmetic for deterministic
+            // animation on the bare-metal software renderer.
+            for (phase_offset, color) in [
+                (0u32, accent),
+                (533u32, Color { red: 105, green: 139, blue: 232 }),
+                (1_066u32, Color { red: 86, green: 203, blue: 171 }),
             ] {
+                let (x, y) = orbit_position(self.launcher_phase_ms.wrapping_add(phase_offset) % 1_600);
                 fb.fill_round_rect(scale_x(x, width), scale_y(y, height), dot, dot, dot / 2, color);
             }
-            let welcome = scaled_rect(Rect::new(212, 174, 216, 66), width, height);
-            let files = scaled_rect(Rect::new(212, 260, 216, 66), width, height);
+            let bob = ((self.launcher_phase_ms % 800) * 6 / 800) as usize;
+            let bob = if self.launcher_phase_ms % 1_600 < 800 { bob } else { 6 - bob };
+            let welcome_y = 174usize.saturating_sub(if self.launcher_selection == 0 { bob } else { 0 });
+            let files_y = 260usize.saturating_sub(if self.launcher_selection == 1 { bob } else { 0 });
+            let welcome = scaled_rect(Rect::new(212, welcome_y, 216, 66), width, height);
+            let files = scaled_rect(Rect::new(212, files_y, 216, 66), width, height);
             super::ui::AppCard::draw(fb, welcome.x, welcome.y, welcome.width, welcome.height,
                 accent, "WELCOME", text, self.launcher_selection == 0);
             super::ui::AppCard::draw(fb, files.x, files.y, files.width, files.height,
@@ -861,6 +875,23 @@ impl Desktop {
     }
 }
 
+/// Return a smoothly interpolated point on Orbit Deck's decorative path.
+/// Coordinates are expressed in the 640x480 desktop design space.
+fn orbit_position(phase_ms: u32) -> (usize, usize) {
+    const POINTS: [(i32, i32); 8] = [
+        (320, 151), (416, 190), (455, 280), (416, 365),
+        (320, 390), (224, 365), (185, 280), (224, 190),
+    ];
+    let phase = phase_ms % 1_600;
+    let segment = (phase / 200) as usize;
+    let fraction = (phase % 200) as i64;
+    let from = POINTS[segment];
+    let to = POINTS[(segment + 1) % POINTS.len()];
+    let x = from.0 as i64 + (to.0 - from.0) as i64 * fraction / 200;
+    let y = from.1 as i64 + (to.1 - from.1) as i64 * fraction / 200;
+    (x.max(0) as usize, y.max(0) as usize)
+}
+
 fn scaled_rect(rect: Rect, width: usize, height: usize) -> Rect {
     let x = scale_x(rect.x, width);
     let y = scale_y(rect.y, height);
@@ -991,6 +1022,18 @@ pub fn self_test() -> bool {
         || !finish_test_transition(&mut launcher, 300)
         || !launcher.handle_key(62, true) || !launcher.handle_key(1, true)
         || launcher.launcher_open
+    {
+        return false;
+    }
+
+    // Orbit Deck continuously advances its native orbit animation while open.
+    let mut orbit_animation = Desktop::new();
+    if !orbit_animation.handle_key(62, true)
+        || !orbit_animation.has_active_animations()
+        || !orbit_animation.advance_animations(100)
+        || orbit_animation.launcher_phase_ms != 100
+        || orbit_position(0) == orbit_position(100)
+        || !orbit_animation.render(&mut fb)
     {
         return false;
     }
