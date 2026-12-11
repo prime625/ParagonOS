@@ -1,13 +1,13 @@
-# ParagonOS 0.9.6 — Desktop Themes and Wallpapers
+# ParagonOS 0.9.7 — Adaptive Identity Engine
 
-ParagonOS 0.9.6 adds a coordinated desktop appearance system on top of the
-filesystem-backed desktop shell. Three themes (Midnight, Light, and Aurora)
-coordinate shell, window, and file-manager colours. Three software-rendered
-wallpapers (Deep Space, Aurora Wave, and Ember Dusk) provide selectable
-backgrounds. Press F3 to cycle themes and F5 to cycle wallpapers, or use the
-clickable controls in the left desktop rail. Appearance preferences currently
-last for the running session; persistent settings are planned for a later
-desktop integration milestone.
+ParagonOS 0.9.7 introduces a reusable, allocation-free adaptive identity
+engine. In automatic mode, the desktop shifts its accent identity according
+to the active application context and inactivity: Files favours Focus, the
+Welcome desktop favours Explore, and 15 seconds without input favours Calm.
+RGB accent changes are interpolated over 900 ms. Press F6 to cycle Adaptive,
+Calm, Focus, and Creative modes. The identity engine is independent of the
+desktop renderer so another ParagonOS interface can reuse the same context
+and palette logic. These preferences currently last for the running session.
 
 ## 0.9.2 — Interactive window management
 
@@ -461,3 +461,15 @@ deterministic software gradient renderer. Use F3 to cycle Midnight, Light, and
 Aurora themes; use F5 to cycle Deep Space, Aurora Wave, and Ember Dusk
 wallpapers. The left rail provides mouse-accessible cycle controls. These
 settings currently last for the running session and are not yet persisted.
+
+
+## 0.9.7 — Adaptive identity engine
+
+The adaptive identity engine selects an accent profile from the active desktop
+context and inactivity. Welcome uses Explore, Files uses Focus, and 15 seconds
+without keyboard or pointer activity selects Calm. The RGB accent transitions
+use the shared animation tween engine over 900 ms and blend with the selected
+0.9.6 theme accent. Press F6 to cycle Adaptive, Calm, Focus, and Creative
+modes. This milestone is context-driven rather than a biometric or AI-based
+profile system; persistent preferences and richer user-defined profiles are
+reserved for later desktop integration.

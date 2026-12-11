@@ -9,6 +9,7 @@ use super::animation::{Easing, RectTween};
 use super::text::{draw_text, TextStyle};
 use super::file_manager::FileManager;
 use super::theme::{Theme, Wallpaper};
+use super::identity::IdentityEngine;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 const DESIGN_WIDTH: usize = 640;
@@ -106,6 +107,7 @@ pub struct Desktop {
     files: FileManager,
     theme: Theme,
     wallpaper: Wallpaper,
+    identity: IdentityEngine,
 }
 
 impl Desktop {
@@ -134,6 +136,7 @@ impl Desktop {
             files: FileManager::new(),
             theme: Theme::Midnight,
             wallpaper: Wallpaper::DeepSpace,
+            identity: IdentityEngine::new(),
         }
     }
 
@@ -151,6 +154,7 @@ impl Desktop {
     /// and Escape closes the active window. Key-up events are ignored.
     pub fn handle_key(&mut self, code: u16, pressed: bool) -> bool {
         if !pressed { return false; }
+        self.identity.note_keyboard_activity();
         if self.launcher_open {
             return match code {
                 62 => { self.launcher_open = false; true }
@@ -173,6 +177,7 @@ impl Desktop {
             60 => { self.open_app(AppId::Files); true }
             61 => { self.theme = self.theme.next(); true }
             63 => { self.wallpaper = self.wallpaper.next(); true }
+            64 => { self.identity.cycle_mode(); true }
             62 => { self.launcher_open = true; true }
             1 => self.close_active(),
             _ => false,
@@ -200,6 +205,7 @@ impl Desktop {
             || event.x >= width || event.y >= height {
             return false;
         }
+        self.identity.note_pointer_activity();
         let px = event.x.saturating_mul(DESIGN_WIDTH) / width;
         let py = event.y.saturating_mul(DESIGN_HEIGHT) / height;
         self.dragging = None;
@@ -267,6 +273,7 @@ impl Desktop {
             }
             if maximize.contains(event.x, event.y) {
                 self.active = index;
+                self.identity.set_files_context(window.app == AppId::Files);
                 self.toggle_maximize(index);
                 return true;
             }
@@ -282,19 +289,23 @@ impl Desktop {
             }
             if resize.contains(event.x, event.y) && !window.maximized && window.transition.is_none() {
                 self.active = index;
+                self.identity.set_files_context(window.app == AppId::Files);
                 self.resizing = Some(index);
                 return true;
             }
             let title_bar = scaled_rect(Rect::new(r.x, r.y, r.width, 30), width, height);
             if title_bar.contains(event.x, event.y) && window.transition.is_none() {
                 self.active = index;
+                self.identity.set_files_context(window.app == AppId::Files);
                 self.dragging = Some(index);
                 self.drag_offset_x = px.saturating_sub(r.x);
                 self.drag_offset_y = py.saturating_sub(r.y);
                 return true;
             }
             if bounds.contains(event.x, event.y) {
-                self.active = index; return true;
+                self.active = index;
+                self.identity.set_files_context(window.app == AppId::Files);
+                return true;
             }
         }
         if scaled_rect(Rect::new(270, 438, 44, 34), width, height).contains(event.x, event.y) {
@@ -308,7 +319,9 @@ impl Desktop {
 
     /// Update a drag or resize while the left mouse button remains held.
     pub fn pointer_move(&mut self, x: usize, y: usize, width: usize, height: usize, button_down: bool) -> bool {
-        if !button_down || width == 0 || height == 0 || x >= width || y >= height { return false; }
+        if width == 0 || height == 0 || x >= width || y >= height { return false; }
+        self.identity.note_pointer_activity();
+        if !button_down { return false; }
         let px = x.saturating_mul(DESIGN_WIDTH) / width;
         let py = y.saturating_mul(DESIGN_HEIGHT) / height;
         if let Some(index) = self.dragging {
@@ -364,8 +377,10 @@ impl Desktop {
             .find(|(index, window)| *index != excluded && window.visible && !window.minimized)
             .map(|(index, _)| index) {
             self.active = index;
+            self.identity.set_files_context(self.windows[index].app == AppId::Files);
         } else {
             self.active = excluded;
+            self.identity.set_files_context(false);
         }
     }
 
@@ -373,7 +388,7 @@ impl Desktop {
     /// Returns true when a frame needs to be presented.
     pub fn advance_animations(&mut self, delta_ms: u32) -> bool {
         if delta_ms == 0 { return false; }
-        let mut changed = false;
+        let mut changed = self.identity.advance(delta_ms);
         for index in 0..self.windows.len() {
             let Some(mut transition) = self.windows[index].transition else { continue; };
             self.windows[index].bounds = transition.advance(delta_ms);
@@ -430,6 +445,7 @@ impl Desktop {
             self.begin_transition(index, target, 280, Easing::EaseOutBack, Completion::None);
         }
         self.active = index;
+        self.identity.set_files_context(app == AppId::Files);
         if app == AppId::Files { self.files.refresh(); }
     }
 
@@ -461,7 +477,7 @@ impl Desktop {
             }
         }
         let palette = self.theme.palette();
-        let accent = palette.accent;
+        let accent = self.identity.accent_over(palette.accent);
         let panel = palette.panel;
         let panel_light = palette.panel_light;
         let text = palette.text;
@@ -485,6 +501,8 @@ impl Desktop {
         text_scaled(fb, 29, 292, "640 X 480", muted, 1);
         text_scaled(fb, 29, 320, "THEME: CYCLE", text, 1);
         text_scaled(fb, 29, 346, "WALLPAPER: CYCLE", muted, 1);
+        text_scaled(fb, 29, 372, "IDENTITY: F6", accent, 1);
+        text_scaled(fb, 29, 382, self.identity.profile_name(), muted, 1);
         text_scaled(fb, 472, 10, self.theme.name(), muted, 1);
         text_scaled(fb, 526, 10, self.wallpaper.name(), muted, 1);
 
@@ -510,7 +528,7 @@ impl Desktop {
             text_scaled(fb, 198, 140, "CHOOSE WHERE TO GO", muted, 1);
             draw_app_tile(fb, Rect::new(198, 164, 244, 48), "WELCOME", accent, text);
             draw_app_tile(fb, Rect::new(198, 226, 244, 48), "FILES", Color { red: 105, green: 139, blue: 232 }, text);
-            text_scaled(fb, 198, 326, "F4 OR ESC TO CLOSE", muted, 1);
+            text_scaled(fb, 198, 326, "F4 CLOSE  |  F6 IDENTITY", muted, 1);
         }
 
         // Bottom dock.
@@ -646,7 +664,7 @@ fn finish_test_transition(desktop: &mut Desktop, elapsed_ms: u32) -> bool {
 /// transition cannot invalidate a later, unrelated input assertion.
 pub fn self_test() -> bool {
     SELF_TEST_STAGE.store(1, Ordering::Release);
-    if !FileManager::self_test() { return false; }
+    if !FileManager::self_test() || !super::identity::self_test() { return false; }
     // Static storage keeps this test independent of the small boot stack.
     let pixels = unsafe {
         core::slice::from_raw_parts_mut(
