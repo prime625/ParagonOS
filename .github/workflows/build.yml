@@ -130,7 +130,7 @@ jobs:
           echo "QEMU observation-window exit status: $qemu_status"
 
           required_markers=(
-            "Version: 2.0.0"
+            "Version: 2.1.0"
             "[ OK ] VirtIO keyboard event queue initialized"
             "[ OK ] VirtIO relative mouse event queue initialized"
             "[ OK ] Keyboard, mouse, and normalized input event self-test passed"
@@ -263,6 +263,7 @@ jobs:
             "[ OK ] Userland service launch lifecycle passed"
             "[ OK ] PL011 UART receive path initialized"
             "[ OK ] Device-driver framework initialized"
+            "[ OK ] Living Wallpaper 2.1 aurora, ambient glow, particles, configuration, and animation self-test passed"
             "[ OK ] Software framebuffer foundation self-test passed"
             "[ OK ] Memory-mapped display driver self-test passed"
             "[ OK ] QEMU fw_cfg discovered from boot FDT"
@@ -385,7 +386,7 @@ jobs:
       - name: Upload kernel and boot log
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-2.0.0
+          name: paragonos-2.1.0
           path: build-output/
           if-no-files-found: error
           retention-days: 14

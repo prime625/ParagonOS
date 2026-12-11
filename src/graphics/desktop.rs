@@ -10,6 +10,7 @@ use super::text::{draw_text, TextStyle};
 use super::file_manager::FileManager;
 use super::theme::{Theme, Wallpaper};
 use super::identity::IdentityEngine;
+use super::living_wallpaper::LivingWallpaper;
 use super::preferences::DesktopPreferences;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
@@ -123,6 +124,7 @@ pub struct Desktop {
     theme: Theme,
     wallpaper: Wallpaper,
     identity: IdentityEngine,
+    living_wallpaper: LivingWallpaper,
     hovered: Option<HoverTarget>,
 }
 
@@ -161,6 +163,7 @@ impl Desktop {
             theme: Theme::Midnight,
             wallpaper: Wallpaper::DeepSpace,
             identity: IdentityEngine::new(),
+            living_wallpaper: LivingWallpaper::new(),
             hovered: None,
         }
     }
@@ -194,6 +197,14 @@ impl Desktop {
 
     fn cycle_theme(&mut self) { self.theme = self.theme.next(); let _ = self.save_preferences(); }
     fn cycle_wallpaper(&mut self) { self.wallpaper = self.wallpaper.next(); let _ = self.save_preferences(); }
+    /// Configure independent native wallpaper effects for future settings UI.
+    pub fn set_wallpaper_effects(&mut self, effects: super::living_wallpaper::WallpaperEffects) {
+        self.living_wallpaper.set_effects(effects);
+    }
+
+    pub fn wallpaper_effects(&self) -> super::living_wallpaper::WallpaperEffects {
+        self.living_wallpaper.effects()
+    }
     fn cycle_identity(&mut self) { self.identity.cycle_mode(); let _ = self.save_preferences(); }
 
     fn focus_next_window(&mut self) -> bool {
@@ -576,6 +587,7 @@ impl Desktop {
     pub fn advance_animations(&mut self, delta_ms: u32) -> bool {
         if delta_ms == 0 { return false; }
         let mut changed = self.identity.advance(delta_ms);
+        changed |= self.living_wallpaper.advance(delta_ms);
         if self.launcher_open {
             self.launcher_progress_ms = self.launcher_progress_ms.saturating_add(delta_ms).min(260);
             self.launcher_phase_ms = self.launcher_phase_ms.wrapping_add(delta_ms) % 1_600;
@@ -686,6 +698,7 @@ impl Desktop {
                 let _ = fb.put_pixel(x, y, color);
             }
         }
+        self.living_wallpaper.render(fb, ambient);
         let palette = self.theme.palette();
         let accent = self.identity.accent_over(palette.accent);
         let panel = palette.panel;
@@ -1012,7 +1025,8 @@ fn finish_test_transition(desktop: &mut Desktop, elapsed_ms: u32) -> bool {
 /// transition cannot invalidate a later, unrelated input assertion.
 pub fn self_test() -> bool {
     SELF_TEST_STAGE.store(1, Ordering::Release);
-    if !FileManager::self_test() || !super::identity::self_test() { return false; }
+    if !FileManager::self_test() || !super::identity::self_test()
+        || !super::living_wallpaper::self_test() { return false; }
     // Static storage keeps this test independent of the small boot stack.
     let pixels = unsafe {
         core::slice::from_raw_parts_mut(

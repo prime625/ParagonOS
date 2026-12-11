@@ -11,6 +11,7 @@ pub mod animation;
 pub mod file_manager;
 pub mod theme;
 pub mod identity;
+pub mod living_wallpaper;
 pub mod preferences;
 pub mod branding;
 pub mod ui;

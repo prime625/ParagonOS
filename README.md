@@ -1,6 +1,6 @@
-# ParagonOS 2.0.0 — Orbit Deck Pointer Selection
+# ParagonOS 2.1.0 — Living Wallpapers
 
-ParagonOS 1.1.1 builds on the butterfly-branded visual foundation with reusable, allocation-free native panels, buttons, application cards, and icon containers. Desktop application tiles now use the shared app-card component. Rendering remains software-based and opaque; blur, alpha compositing, and GPU acceleration are not claimed. The existing ARM64 kernel, persistent filesystem, desktop editor, window manager, themes, and adaptive identity remain the foundation.
+ParagonOS 2.1.0 builds on the ARM64 kernel, persistent filesystem, native desktop, and Adaptive Identity engine. The living wallpaper layer adds animated aurora ribbons, drifting particles, and a subtle identity-aware ambient glow using the existing software framebuffer.
 
 
 The HTML concept is a design reference, not a runtime dependency: this milestone renders the butterfly and UI primitives directly through ParagonOS's native software framebuffer. The renderer does not yet provide browser CSS effects such as blur, alpha compositing, or GPU shaders.
@@ -537,9 +537,9 @@ USB, audio, networking, GPU acceleration, SMP, general third-party application
 installation, and mobile hardware support remain future work.
 
 
-# ParagonOS 2.0.0 — Orbit Deck Pointer Selection
+## ParagonOS 1.1.5 — Orbit Deck Pointer Selection
 
-The Orbit Deck now keeps mouse hover and keyboard focus synchronized. Hovering
+The Orbit Deck keeps mouse hover and keyboard focus synchronized. Hovering
 the Welcome or Files application card updates the selected card, including its
 existing animated emphasis. Clicking either card uses the same selection state
 and launches the chosen application. Pointer hit regions now match the rendered
@@ -562,3 +562,13 @@ indices 0–3 remain stable so existing 1.x desktop preference records continue
 to load; the new modes use indices 4–6.
 
 The engine remains allocation-free and uses the existing software compositor.
+
+
+## ParagonOS 2.1.0 — Living Wallpapers
+
+The native desktop compositor now layers an allocation-free animated environment
+over the selected wallpaper: flowing aurora ribbons, drifting light particles,
+and a subtle identity-coloured ambient glow. The effects advance from the
+existing frame delta and can be independently enabled or disabled through
+`Desktop::set_wallpaper_effects` and `WallpaperEffects`. No browser or GPU runtime
+is required; rendering uses the existing software framebuffer primitives.
