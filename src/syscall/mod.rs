@@ -153,22 +153,66 @@ pub fn stage_scheduled_user_process_with_parent(
     root: usize,
     parent: Option<crate::process::ProcessId>,
 ) -> Result<crate::process::ProcessId, crate::process::elf::ElfError> {
-    let loaded = crate::process::elf::load(root, USER_ELF)?;
-    let stack_frame = crate::memory::allocate_frame().ok_or(crate::process::elf::ElfError::OutOfMemory)?;
+    let uart = crate::drivers::uart::Uart;
+    let loaded = match crate::process::elf::load(root, USER_ELF) {
+        Ok(image) => image,
+        Err(error) => {
+            uart.write_str("[ STAGE-DBG ] ELF load failed: ");
+            uart.write_str(match error {
+                crate::process::elf::ElfError::Truncated => "Truncated",
+                crate::process::elf::ElfError::BadMagic => "BadMagic",
+                crate::process::elf::ElfError::UnsupportedFormat => "UnsupportedFormat",
+                crate::process::elf::ElfError::InvalidHeader => "InvalidHeader",
+                crate::process::elf::ElfError::TooManyHeaders => "TooManyHeaders",
+                crate::process::elf::ElfError::InvalidSegment => "InvalidSegment",
+                crate::process::elf::ElfError::SegmentOutOfRange => "SegmentOutOfRange",
+                crate::process::elf::ElfError::OverlappingSegments => "OverlappingSegments",
+                crate::process::elf::ElfError::NoLoadableSegments => "NoLoadableSegments",
+                crate::process::elf::ElfError::InvalidEntry => "InvalidEntry",
+                crate::process::elf::ElfError::OutOfMemory => "OutOfMemory",
+                crate::process::elf::ElfError::MappingFailed => "MappingFailed",
+            });
+            uart.write_str("\n");
+            return Err(error);
+        }
+    };
+    let stack_frame = match crate::memory::allocate_frame() {
+        Some(frame) => frame,
+        None => {
+            uart.write_str("[ STAGE-DBG ] User stack frame allocation failed\n");
+            return Err(crate::process::elf::ElfError::OutOfMemory);
+        }
+    };
     unsafe {
         for offset in 0..crate::memory::FRAME_SIZE {
             core::ptr::write_volatile((stack_frame as *mut u8).add(offset), 0);
         }
         if !crate::memory::map_process_user_page(root, USER_STACK_VA, stack_frame) {
             let _ = crate::memory::free_frame(stack_frame);
+            uart.write_str("[ STAGE-DBG ] User stack page mapping failed\n");
             return Err(crate::process::elf::ElfError::MappingFailed);
         }
     }
-    let pid = crate::process::create(root, parent)
-        .map_err(|_| crate::process::elf::ElfError::MappingFailed)?;
+    let pid = match crate::process::create(root, parent) {
+        Ok(pid) => pid,
+        Err(error) => {
+            uart.write_str("[ STAGE-DBG ] Process record creation failed: ");
+            uart.write_str(match error {
+                crate::process::ProcessError::InvalidId => "InvalidId",
+                crate::process::ProcessError::InvalidAddressSpace => "InvalidAddressSpace",
+                crate::process::ProcessError::TableFull => "TableFull",
+                crate::process::ProcessError::InvalidTransition => "InvalidTransition",
+                crate::process::ProcessError::NotExited => "NotExited",
+                crate::process::ProcessError::ParentNotFound => "ParentNotFound",
+            });
+            uart.write_str("\n");
+            return Err(crate::process::elf::ElfError::MappingFailed);
+        }
+    };
     if crate::process::mark_ready(pid).is_err() {
         let _ = crate::process::abort_create(pid);
         let _ = crate::process::reap(pid);
+        uart.write_str("[ STAGE-DBG ] Process Ready transition failed\n");
         return Err(crate::process::elf::ElfError::MappingFailed);
     }
     let stack_top = USER_STACK_VA + crate::memory::FRAME_SIZE;
@@ -180,8 +224,10 @@ pub fn stage_scheduled_user_process_with_parent(
     ).is_none() {
         let _ = crate::process::abort_create(pid);
         let _ = crate::process::reap(pid);
+        uart.write_str("[ STAGE-DBG ] Scheduler user-task slot allocation failed\n");
         return Err(crate::process::elf::ElfError::MappingFailed);
     }
+    uart.write_str("[ STAGE-DBG ] EL0 process staged successfully\n");
     Ok(pid)
 }
 
