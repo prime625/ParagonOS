@@ -10,6 +10,7 @@ use super::text::{draw_text, TextStyle};
 use super::file_manager::FileManager;
 use super::theme::{Theme, Wallpaper};
 use super::identity::IdentityEngine;
+use super::preferences::DesktopPreferences;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 const DESIGN_WIDTH: usize = 640;
@@ -67,8 +68,8 @@ enum AppId {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HoverTarget {
-    Launcher, WelcomeTile, FilesTile, ThemeControl, WallpaperControl,
-    Close, Maximize, Minimize, FileRow(usize), DockWelcome, DockFiles,
+    Launcher, WelcomeTile, FilesTile, ThemeControl, WallpaperControl, IdentityControl,
+    SystemButton, Close, Maximize, Minimize, FileRow(usize), DockWelcome, DockFiles,
 }
 
 #[derive(Clone, Copy)]
@@ -108,6 +109,9 @@ pub struct Desktop {
     dragging: Option<usize>,
     resizing: Option<usize>,
     launcher_open: bool,
+    control_center_open: bool,
+    alt_down: bool,
+    preferences_enabled: bool,
     drag_offset_x: usize,
     drag_offset_y: usize,
     files: FileManager,
@@ -138,6 +142,9 @@ impl Desktop {
             dragging: None,
             resizing: None,
             launcher_open: false,
+            control_center_open: false,
+            alt_down: false,
+            preferences_enabled: false,
             drag_offset_x: 0,
             drag_offset_y: 0,
             files: FileManager::new(),
@@ -154,19 +161,62 @@ impl Desktop {
             .map(|window| window.title)
     }
 
+    /// Restore saved appearance preferences after the persistent filesystem mounts.
+    pub fn load_preferences(&mut self) {
+        let loaded = DesktopPreferences::load();
+        if let Some(preferences) = loaded {
+            self.theme = preferences.theme;
+            self.wallpaper = preferences.wallpaper;
+            self.identity.set_mode(preferences.identity);
+        }
+        self.preferences_enabled = true;
+        if loaded.is_none() { let _ = self.save_preferences(); }
+    }
+
+    fn save_preferences(&self) -> bool {
+        if !self.preferences_enabled { return true; }
+        DesktopPreferences {
+            theme: self.theme,
+            wallpaper: self.wallpaper,
+            identity: self.identity.mode(),
+        }.save()
+    }
+
+    fn cycle_theme(&mut self) { self.theme = self.theme.next(); let _ = self.save_preferences(); }
+    fn cycle_wallpaper(&mut self) { self.wallpaper = self.wallpaper.next(); let _ = self.save_preferences(); }
+    fn cycle_identity(&mut self) { self.identity.cycle_mode(); let _ = self.save_preferences(); }
+
+    fn focus_next_window(&mut self) -> bool {
+        let next = 1usize.saturating_sub(self.active);
+        if self.windows[next].visible && !self.windows[next].minimized {
+            self.active = next;
+            self.identity.set_files_context(self.windows[next].app == AppId::Files);
+            true
+        } else { false }
+    }
+
     fn window_visible(&self, app: AppId) -> bool {
         self.windows.iter().any(|window| window.app == app && window.visible && !window.minimized)
     }
 
-    /// Handle desktop keyboard shortcuts. F1 opens Welcome, F2 opens Files,
-    /// and Escape closes the active window. Key-up events are ignored.
+    /// Handle desktop keyboard shortcuts, overlay dismissal, and Alt+Tab focus.
+    /// Key-up events are ignored except for tracking Alt modifier state.
     pub fn handle_key(&mut self, code: u16, pressed: bool) -> bool {
+        if code == 56 || code == 100 { self.alt_down = pressed; return false; }
         if !pressed { return false; }
         self.identity.note_keyboard_activity();
+        if self.alt_down && code == 15 { return self.focus_next_window(); }
         if self.launcher_open {
             return match code {
                 62 => { self.launcher_open = false; true }
                 1 => { self.launcher_open = false; true }
+                _ => false,
+            };
+        }
+        if self.control_center_open {
+            return match code {
+                65 => { self.control_center_open = false; true }
+                1 => { self.control_center_open = false; true }
                 _ => false,
             };
         }
@@ -183,10 +233,11 @@ impl Desktop {
         match code {
             59 => { self.open_app(AppId::Welcome); true }
             60 => { self.open_app(AppId::Files); true }
-            61 => { self.theme = self.theme.next(); true }
-            63 => { self.wallpaper = self.wallpaper.next(); true }
-            64 => { self.identity.cycle_mode(); true }
-            62 => { self.launcher_open = true; true }
+            61 => { self.cycle_theme(); true }
+            63 => { self.cycle_wallpaper(); true }
+            64 => { self.cycle_identity(); true }
+            65 => { self.control_center_open = !self.control_center_open; self.launcher_open = false; true }
+            62 => { self.launcher_open = true; self.control_center_open = false; true }
             1 => self.close_active(),
             _ => false,
         }
@@ -215,6 +266,16 @@ impl Desktop {
         }
         self.identity.note_pointer_activity();
         self.hovered = self.hit_test_hover(event.x, event.y, width, height);
+        if self.control_center_open {
+            let theme = scaled_rect(Rect::new(204, 150, 232, 42), width, height);
+            let wallpaper = scaled_rect(Rect::new(204, 208, 232, 42), width, height);
+            let identity = scaled_rect(Rect::new(204, 266, 232, 42), width, height);
+            if theme.contains(event.x, event.y) { self.cycle_theme(); return true; }
+            if wallpaper.contains(event.x, event.y) { self.cycle_wallpaper(); return true; }
+            if identity.contains(event.x, event.y) { self.cycle_identity(); return true; }
+            self.control_center_open = false;
+            return true;
+        }
         let px = event.x.saturating_mul(DESIGN_WIDTH) / width;
         let py = event.y.saturating_mul(DESIGN_HEIGHT) / height;
         self.dragging = None;
@@ -234,6 +295,12 @@ impl Desktop {
         }
         if scaled_rect(Rect::new(8, 3, 118, 23), width, height).contains(event.x, event.y) {
             self.launcher_open = true;
+            self.control_center_open = false;
+            return true;
+        }
+        if scaled_rect(Rect::new(548, 3, 84, 23), width, height).contains(event.x, event.y) {
+            self.control_center_open = true;
+            self.launcher_open = false;
             return true;
         }
         self.resizing = None;
@@ -245,10 +312,10 @@ impl Desktop {
             self.open_app(AppId::Welcome); return true;
         }
         if scaled_rect(Rect::new(28, 316, 112, 22), width, height).contains(event.x, event.y) {
-            self.theme = self.theme.next(); return true;
+            self.cycle_theme(); return true;
         }
         if scaled_rect(Rect::new(28, 342, 112, 22), width, height).contains(event.x, event.y) {
-            self.wallpaper = self.wallpaper.next(); return true;
+            self.cycle_wallpaper(); return true;
         }
 
         // Test the visually topmost window first (the active window is rendered last).
@@ -343,7 +410,14 @@ impl Desktop {
             if scaled_rect(Rect::new(198, 226, 244, 48), width, height).contains(x, y) { return Some(HoverTarget::FilesTile); }
             return None;
         }
+        if self.control_center_open {
+            if scaled_rect(Rect::new(204, 150, 232, 42), width, height).contains(x, y) { return Some(HoverTarget::ThemeControl); }
+            if scaled_rect(Rect::new(204, 208, 232, 42), width, height).contains(x, y) { return Some(HoverTarget::WallpaperControl); }
+            if scaled_rect(Rect::new(204, 266, 232, 42), width, height).contains(x, y) { return Some(HoverTarget::IdentityControl); }
+            return None;
+        }
         if scaled_rect(Rect::new(8, 3, 118, 23), width, height).contains(x, y) { return Some(HoverTarget::Launcher); }
+        if scaled_rect(Rect::new(548, 3, 84, 23), width, height).contains(x, y) { return Some(HoverTarget::SystemButton); }
         if scaled_rect(Rect::new(28, 94, 112, 54), width, height).contains(x, y) { return Some(HoverTarget::WelcomeTile); }
         if scaled_rect(Rect::new(28, 164, 112, 54), width, height).contains(x, y) { return Some(HoverTarget::FilesTile); }
         if scaled_rect(Rect::new(28, 316, 112, 22), width, height).contains(x, y) { return Some(HoverTarget::ThemeControl); }
@@ -376,7 +450,8 @@ impl Desktop {
     /// Route mouse-wheel movement to the active file manager. Positive wheel
     /// values scroll upward; negative values scroll downward.
     pub fn pointer_scroll(&mut self, delta: i32) -> bool {
-        if delta == 0 || self.active >= self.windows.len() { return false; }
+        if delta == 0 || self.active >= self.windows.len()
+            || self.launcher_open || self.control_center_open { return false; }
         let window = self.windows[self.active];
         if !window.visible || window.minimized || window.app != AppId::Files { return false; }
         self.identity.note_pointer_activity();
@@ -575,8 +650,11 @@ impl Desktop {
         text_scaled(fb, 29, 346, "WALLPAPER: CYCLE", muted, 1);
         text_scaled(fb, 29, 372, "IDENTITY: F6", accent, 1);
         text_scaled(fb, 29, 382, self.identity.profile_name(), muted, 1);
-        text_scaled(fb, 472, 10, self.theme.name(), muted, 1);
-        text_scaled(fb, 526, 10, self.wallpaper.name(), muted, 1);
+        let active_label = self.active_title().unwrap_or("DESKTOP");
+        text_scaled(fb, 188, 10, active_label, muted, 1);
+        fill_scaled(fb, Rect::new(548, 3, 84, 23), panel_light);
+        if self.hovered == Some(HoverTarget::SystemButton) { fill_scaled(fb, Rect::new(548, 3, 84, 23), accent); }
+        text_scaled(fb, 562, 10, "CONTROL", text, 1);
 
         // Desktop identity mark behind the windows.
         fill_scaled(fb, Rect::new(194, 48, 10, 10), accent);
@@ -611,8 +689,29 @@ impl Desktop {
         fill_scaled(fb, Rect::new(326, 438, 44, 30), panel_light);
         if self.hovered == Some(HoverTarget::DockWelcome) { fill_scaled(fb, Rect::new(270, 438, 44, 30), accent); }
         if self.hovered == Some(HoverTarget::DockFiles) { fill_scaled(fb, Rect::new(326, 438, 44, 30), accent); }
-        fill_scaled(fb, Rect::new(281, 447, 22, 12), accent);
-        fill_scaled(fb, Rect::new(337, 447, 22, 12), Color { red: 105, green: 139, blue: 232 });
+        fill_scaled(fb, Rect::new(281, 447, 22, 12), if self.active == 0 && self.windows[0].visible && !self.windows[0].minimized { accent } else { Color { red: 105, green: 139, blue: 232 } });
+        fill_scaled(fb, Rect::new(337, 447, 22, 12), if self.active == 1 && self.windows[1].visible && !self.windows[1].minimized { accent } else { Color { red: 105, green: 139, blue: 232 } });
+
+        if self.control_center_open {
+            fill_scaled(fb, Rect::new(0, 30, DESIGN_WIDTH, 450), Color { red: 5, green: 10, blue: 19 });
+            fill_scaled(fb, Rect::new(178, 82, 284, 286), panel);
+            fill_scaled(fb, Rect::new(178, 82, 284, 3), accent);
+            text_scaled(fb, 204, 106, "CONTROL CENTER", text, 2);
+            text_scaled(fb, 204, 128, "DESKTOP APPEARANCE", muted, 1);
+            fill_scaled(fb, Rect::new(204, 150, 232, 42), panel_light);
+            fill_scaled(fb, Rect::new(204, 208, 232, 42), panel_light);
+            fill_scaled(fb, Rect::new(204, 266, 232, 42), panel_light);
+            if self.hovered == Some(HoverTarget::ThemeControl) { outline_scaled(fb, Rect::new(204, 150, 232, 42), accent); }
+            if self.hovered == Some(HoverTarget::WallpaperControl) { outline_scaled(fb, Rect::new(204, 208, 232, 42), accent); }
+            if self.hovered == Some(HoverTarget::IdentityControl) { outline_scaled(fb, Rect::new(204, 266, 232, 42), accent); }
+            text_scaled(fb, 218, 158, "THEME", muted, 1);
+            text_scaled(fb, 218, 174, self.theme.name(), text, 1);
+            text_scaled(fb, 218, 216, "WALLPAPER", muted, 1);
+            text_scaled(fb, 218, 232, self.wallpaper.name(), text, 1);
+            text_scaled(fb, 218, 274, "IDENTITY", muted, 1);
+            text_scaled(fb, 218, 290, self.identity.mode().name(), text, 1);
+            text_scaled(fb, 204, 342, "F7 / ESC TO CLOSE", muted, 1);
+        }
         true
     }
 
@@ -748,6 +847,13 @@ pub fn advanced_interaction_self_test() -> bool {
     if !desktop.handle_key(1, true) { return false; }
     if !desktop.handle_key(60, true) { return false; }
     if !desktop.pointer_scroll(-1) { return false; }
+    if !desktop.handle_key(65, true) || !desktop.control_center_open { return false; }
+    if !desktop.handle_pointer(PointerEvent::press(220, 170), DESIGN_WIDTH, DESIGN_HEIGHT)
+        || desktop.theme != Theme::Light { return false; }
+    if !desktop.handle_key(65, true) || desktop.control_center_open { return false; }
+    let _ = desktop.handle_key(56, true); // modifier state is recorded even when not consumed
+    if !desktop.handle_key(15, true) || desktop.active_title() != Some("WELCOME TO PARAGONOS") { return false; }
+    let _ = desktop.handle_key(56, false);
     true
 }
 

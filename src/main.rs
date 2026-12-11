@@ -108,7 +108,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     uart.write_str("================================\n");
     uart.write_str("Architecture: AArch64\n");
     uart.write_str("Kernel: ParagonOS microkernel foundation\n");
-    uart.write_str("Version: 0.9.8\n");
+    uart.write_str("Version: 0.9.9\n");
     uart.write_str("[ OK ] VirtIO-MMIO block device registered (virtio-blk0)\n");
     uart.write_str("Block capacity (sectors): ");
     uart.write_dec(drivers::virtio_blk::capacity_sectors() as usize);
@@ -161,6 +161,12 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         uart.write_str("[FAIL] Adaptive identity engine self-test failed\n");
         halt();
     }
+    if graphics::preferences::self_test() {
+        uart.write_str("[ OK ] Persistent desktop preference save/load/checksum test passed\n");
+    } else {
+        uart.write_str("[FAIL] Persistent desktop preference test failed\n");
+        halt();
+    }
     if graphics::desktop::self_test() {
         uart.write_str("[ OK ] Initial desktop scene and window compositor self-test passed\n");
         if graphics::desktop::advanced_interaction_self_test() && drivers::virtio_input::self_test() {
@@ -174,6 +180,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         uart.write_str("[ OK ] Window resizing and pointer capture self-test passed\n");
         uart.write_str("[ OK ] Animated window open, close, minimize, maximize, and restore passed\n");
         uart.write_str("[ OK ] Application launcher keyboard toggle and selection self-test passed\n");
+        uart.write_str("[ OK ] Control Center appearance controls and Alt+Tab task switching self-test passed\n");
         uart.write_str("[ OK ] Filesystem-backed file manager model self-test passed\n");
     } else {
         uart.write_str("[FAIL] Graphical desktop environment self-test failed; stage=");
@@ -1195,6 +1202,7 @@ fn desktop_input_loop() -> ! {
     use drivers::virtio_input::InputEvent;
 
     let mut desktop = Desktop::new();
+    desktop.load_preferences();
     let mut cursor_x = 320usize;
     let mut cursor_y = 240usize;
     let mut left_button_down = false;

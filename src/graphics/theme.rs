@@ -1,6 +1,5 @@
 //! Fixed-capacity desktop theme and wallpaper palettes.
-//! Preferences are currently runtime-only; persistent settings are planned
-//! for the desktop integration milestone.
+//! Persistence is handled by the desktop preferences module.
 
 use super::Color;
 
@@ -12,6 +11,12 @@ pub enum Theme {
 }
 
 impl Theme {
+    pub const fn index(self) -> u8 {
+        match self { Self::Midnight => 0, Self::Light => 1, Self::Aurora => 2 }
+    }
+    pub fn from_index(index: u8) -> Option<Self> {
+        match index { 0 => Some(Self::Midnight), 1 => Some(Self::Light), 2 => Some(Self::Aurora), _ => None }
+    }
     pub const fn next(self) -> Self {
         match self { Self::Midnight => Self::Light, Self::Light => Self::Aurora, Self::Aurora => Self::Midnight }
     }
@@ -64,6 +69,12 @@ impl Theme {
 pub enum Wallpaper { DeepSpace, AuroraWave, EmberDusk }
 
 impl Wallpaper {
+    pub const fn index(self) -> u8 {
+        match self { Self::DeepSpace => 0, Self::AuroraWave => 1, Self::EmberDusk => 2 }
+    }
+    pub fn from_index(index: u8) -> Option<Self> {
+        match index { 0 => Some(Self::DeepSpace), 1 => Some(Self::AuroraWave), 2 => Some(Self::EmberDusk), _ => None }
+    }
     pub const fn next(self) -> Self {
         match self { Self::DeepSpace => Self::AuroraWave, Self::AuroraWave => Self::EmberDusk, Self::EmberDusk => Self::DeepSpace }
     }

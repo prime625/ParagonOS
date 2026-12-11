@@ -1,6 +1,6 @@
-# ParagonOS 0.9.8 — Advanced Mouse Interactions
+# ParagonOS 0.9.9 — Desktop Integration
 
-ParagonOS 0.9.8 extends the adaptive desktop with richer pointer interactions.
+ParagonOS 0.9.9 integrates desktop appearance, persistent preferences, the application shell, and task switching.
 Hover feedback highlights actionable controls, and the VirtIO mouse wheel can
 scroll the active File Manager list. Existing window dragging, resizing,
 clicking, and animated transitions remain available. The interaction state is
@@ -480,3 +480,17 @@ list rows. VirtIO input translates the relative mouse wheel into file-list
 scrolling while the Files application is active. Pointer movement updates hover
 feedback in the live desktop loop. All state remains fixed-capacity and
 allocation-free.
+
+
+## 0.9.9 — Desktop integration
+
+- Added a Control Center overlay for theme, wallpaper, and adaptive identity selection.
+- Saved desktop appearance preferences to `/system/desktop.cfg` on the persistent ParagonOS filesystem and restored them at desktop startup.
+- Added `Alt+Tab` switching between visible application windows.
+- Added active-application status in the top bar and active-window feedback in the dock.
+- Kept the existing launcher, file manager, themes, wallpaper renderer, identity engine, and window manager connected through one desktop shell.
+- Preference records are versioned and checksummed; invalid records fall back to defaults.
+
+Keyboard shortcuts: `F4` opens/closes the application launcher, `F7` opens/closes Control Center, `F3` cycles themes, `F5` cycles wallpapers, `F6` cycles identity modes, and `Alt+Tab` switches between visible windows. Clicking outside Control Center dismisses it.
+
+Desktop preferences persist across reboot. Application data and the file manager continue to use the persistent filesystem.

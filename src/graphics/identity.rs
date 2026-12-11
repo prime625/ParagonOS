@@ -16,6 +16,12 @@ pub enum IdentityMode {
 }
 
 impl IdentityMode {
+    pub const fn index(self) -> u8 {
+        match self { Self::Adaptive => 0, Self::Calm => 1, Self::Focus => 2, Self::Creative => 3 }
+    }
+    pub fn from_index(index: u8) -> Option<Self> {
+        match index { 0 => Some(Self::Adaptive), 1 => Some(Self::Calm), 2 => Some(Self::Focus), 3 => Some(Self::Creative), _ => None }
+    }
     pub const fn next(self) -> Self {
         match self {
             Self::Adaptive => Self::Calm,
@@ -119,7 +125,11 @@ impl IdentityEngine {
 
     /// Cycle between automatic adaptation and three explicit visual identities.
     pub fn cycle_mode(&mut self) {
-        self.mode = self.mode.next();
+        self.set_mode(self.mode.next());
+    }
+
+    pub fn set_mode(&mut self, mode: IdentityMode) {
+        self.mode = mode;
         self.retarget();
     }
 
