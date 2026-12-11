@@ -45,6 +45,15 @@ impl FileManager {
         }
     }
 
+    fn select_last_entry(&mut self) {
+        let count = self.entry_count();
+        if count == 0 { self.selected = 0; self.scroll_top = 0; return; }
+        self.selected = count - 1;
+        if self.selected >= self.scroll_top.saturating_add(VISIBLE_ROWS) {
+            self.scroll_top = self.selected + 1 - VISIBLE_ROWS;
+        }
+    }
+
     pub fn path_text(&self) -> &str {
         core::str::from_utf8(&self.path[..self.path_len]).unwrap_or("/")
     }
@@ -154,6 +163,102 @@ impl FileManager {
         true
     }
 
+    /// Create a uniquely named starter text file in the current directory.
+    /// Names are deliberately simple because ParagonFS currently supports a
+    /// restricted ASCII filename alphabet and a fixed number of nodes.
+    pub fn create_new_file(&mut self) -> bool {
+        for number in b'1'..=b'9' {
+            let mut name = [0u8; 32];
+            let prefix = b"new-file-";
+            let suffix = b".txt";
+            let name_len = prefix.len() + 1 + suffix.len();
+            name[..prefix.len()].copy_from_slice(prefix);
+            name[prefix.len()] = number;
+            name[prefix.len() + 1..name_len].copy_from_slice(suffix);
+            let mut path = [0u8; PATH_CAPACITY];
+            let Some(path_len) = self.build_child_path(&name[..name_len], &mut path) else {
+                self.status = "PATH IS TOO LONG";
+                return false;
+            };
+            match crate::fs::create(&path[..path_len], false) {
+                Ok(()) => {
+                    if crate::fs::write(&path[..path_len], b"Created with ParagonOS.\n").is_err() {
+                        let _ = crate::fs::remove(&path[..path_len]);
+                        self.status = "FILE WRITE FAILED";
+                        return false;
+                    }
+                    self.refresh();
+                    self.select_last_entry();
+                    self.status = "CREATED NEW TEXT FILE";
+                    return true;
+                }
+                Err(-17) => continue,
+                Err(_) => {
+                    self.status = "COULD NOT CREATE FILE";
+                    return false;
+                }
+            }
+        }
+        self.status = "NO FREE FILE NAME";
+        false
+    }
+
+    /// Create a uniquely named directory in the current directory.
+    pub fn create_new_folder(&mut self) -> bool {
+        for number in b'1'..=b'9' {
+            let mut name = [0u8; 32];
+            let prefix = b"new-folder-";
+            let name_len = prefix.len() + 1;
+            name[..prefix.len()].copy_from_slice(prefix);
+            name[prefix.len()] = number;
+            let mut path = [0u8; PATH_CAPACITY];
+            let Some(path_len) = self.build_child_path(&name[..name_len], &mut path) else {
+                self.status = "PATH IS TOO LONG";
+                return false;
+            };
+            match crate::fs::create(&path[..path_len], true) {
+                Ok(()) => {
+                    self.refresh();
+                    self.select_last_entry();
+                    self.status = "CREATED NEW FOLDER";
+                    return true;
+                }
+                Err(-17) => continue,
+                Err(_) => {
+                    self.status = "COULD NOT CREATE FOLDER";
+                    return false;
+                }
+            }
+        }
+        self.status = "NO FREE FOLDER NAME";
+        false
+    }
+
+    /// Remove the selected file or an empty selected directory. ParagonFS
+    /// rejects non-empty directories, so this operation cannot recursively
+    /// delete user data.
+    pub fn delete_selected(&mut self) -> bool {
+        let Some(entry) = self.entry(self.selected) else {
+            self.status = "NOTHING SELECTED";
+            return false;
+        };
+        let name = if entry.last() == Some(&b'/') { &entry[..entry.len() - 1] } else { entry };
+        let mut path = [0u8; PATH_CAPACITY];
+        let Some(path_len) = self.build_child_path(name, &mut path) else {
+            self.status = "INVALID SELECTED PATH";
+            return false;
+        };
+        match crate::fs::remove(&path[..path_len]) {
+            Ok(()) => {
+                self.refresh();
+                self.status = "ITEM DELETED";
+                true
+            }
+            Err(-39) => { self.status = "FOLDER IS NOT EMPTY"; false }
+            Err(_) => { self.status = "DELETE FAILED"; false }
+        }
+    }
+
     pub fn self_test() -> bool {
         let mut manager = Self::new();
         if manager.path_text() != "/" || manager.entry_count() != 0
@@ -182,7 +287,18 @@ impl FileManager {
             Some(index) => manager.activate_entry(index) && manager.path_text() == "/.paragon-fm-test",
             None => false,
         };
-        let returned = navigated && manager.go_parent() && manager.path_text() == "/";
+        let file_created = navigated && manager.create_new_file();
+        let file_previewed = file_created
+            && manager.entry_count() == 1
+            && manager.activate_entry(0)
+            && manager.preview_text() == Some("Created with ParagonOS.\n");
+        let file_deleted = file_previewed && manager.delete_selected() && manager.entry_count() == 0;
+        let folder_created = file_deleted && manager.create_new_folder();
+        let folder_opened = folder_created && manager.entry_count() == 1
+            && manager.activate_entry(0) && manager.path_text() == "/.paragon-fm-test/new-folder-1";
+        let folder_returned = folder_opened && manager.go_parent();
+        let folder_removed = folder_returned && manager.delete_selected();
+        let returned = folder_removed && manager.go_parent() && manager.path_text() == "/";
         let removed = crate::fs::remove(TEST_PATH).is_ok();
         returned && removed
     }

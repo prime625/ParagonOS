@@ -1,6 +1,6 @@
-# ParagonOS 0.9.9 — Desktop Integration
+# ParagonOS 1.0.0 — First Usable Desktop
 
-ParagonOS 0.9.9 integrates desktop appearance, persistent preferences, the application shell, and task switching.
+ParagonOS 1.0.0 is the first usable QEMU ARM64 desktop milestone. It combines the persistent filesystem, graphical shell, window management, launcher, file manager, themes, adaptive identity, and saved desktop preferences.
 Hover feedback highlights actionable controls, and the VirtIO mouse wheel can
 scroll the active File Manager list. Existing window dragging, resizing,
 clicking, and animated transitions remain available. The interaction state is
@@ -494,3 +494,41 @@ allocation-free.
 Keyboard shortcuts: `F4` opens/closes the application launcher, `F7` opens/closes Control Center, `F3` cycles themes, `F5` cycles wallpapers, `F6` cycles identity modes, and `Alt+Tab` switches between visible windows. Clicking outside Control Center dismisses it.
 
 Desktop preferences persist across reboot. Application data and the file manager continue to use the persistent filesystem.
+
+
+# ParagonOS 1.0.0 — First usable desktop
+
+This release establishes the first usable, integrated ParagonOS desktop for the
+QEMU ARM64 `virt` target. It is a real kernel-rendered environment backed by
+the persistent ParagonFS volume, not a desktop mock-up.
+
+## User-facing capabilities
+- Launch the built-in Welcome and Files applications from the launcher, dock,
+  desktop shortcuts, or keyboard shortcuts.
+- Move, resize, focus, maximize, minimize, restore, and close application windows.
+- Browse persistent directories, preview text files, create starter text files,
+  create directories, and delete selected files or empty directories.
+- Change themes, wallpapers, and adaptive identity modes from the desktop and
+  Control Center; preferences are stored in `/system/desktop.cfg`.
+- Use mouse hover, wheel scrolling, keyboard navigation, and `Alt+Tab` window
+  switching.
+- Enjoy animated window transitions and adaptive accent-color transitions.
+
+## File Manager shortcuts
+- `N`: create a starter text file (`new-file-N.txt`).
+- `D`: create a directory (`new-folder-N`).
+- `Delete`: remove the selected file or an empty directory. Non-empty directories
+  are protected and are never recursively deleted.
+- `Enter`: open a directory or preview a text file.
+- `Backspace`: navigate to the parent directory.
+- `Up` / `Down`: change selection.
+
+## Release scope and limitations
+This is the first usable desktop release for the supported QEMU virtual platform,
+not a claim of production readiness or physical-device compatibility. The file
+system remains deliberately bounded (fixed node count and small file payloads);
+the file manager creates starter files but does not yet provide a full text
+editor or arbitrary filename entry. The desktop has two built-in application
+windows, a single display, polling-based VirtIO input, and a single-core target.
+USB, audio, networking, GPU acceleration, SMP, general third-party application
+installation, and mobile hardware support remain future work.

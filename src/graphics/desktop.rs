@@ -227,6 +227,9 @@ impl Desktop {
                 108 => { self.files.move_selection(1); return true; }
                 28 => { return self.files.activate_selected(); }
                 14 => { return self.files.go_parent(); }
+                49 => { let _ = self.files.create_new_file(); return true; }   // N
+                32 => { let _ = self.files.create_new_folder(); return true; } // D
+                111 => { let _ = self.files.delete_selected(); return true; }  // Delete
                 _ => {}
             }
         }
@@ -798,6 +801,7 @@ impl Desktop {
         } else {
             text_scaled(fb, r.x + 226, r.y + 122, "SELECT A FILE", muted, 1);
         }
+        text_scaled(fb, r.x + 16, r.y + r.height - 42, "N FILE  D FOLDER  DEL DELETE", muted, 1);
         text_scaled(fb, r.x + 16, r.y + r.height - 24, self.files.status(), muted, 1);
     }
 }
