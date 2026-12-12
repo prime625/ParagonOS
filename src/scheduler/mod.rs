@@ -550,7 +550,7 @@ pub fn create_user_task_with_arg(
                     4 => " UNUSED",
                     _ => {
                         states_valid = false;
-                        " INVALID",
+                        " INVALID"
                     }
                 });
             }
