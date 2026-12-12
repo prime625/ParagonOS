@@ -49,13 +49,13 @@ fn halt() -> ! {
 
 #[no_mangle]
 pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
-    sample_sync_mutex_owner(0);
+    trace_sync_mutex_owner("rust_entry");
     let uart = Uart;
     uart.write_str("[MUTEXASM-EARLY] before_bss=");
     uart.write_hex(SYNC_MUTEX_BOOT_OWNER_PRE_BSS.load(core::sync::atomic::Ordering::Relaxed) as u64);
     uart.write_str(" after_bss=");
     uart.write_hex(SYNC_MUTEX_BOOT_OWNER_POST_BSS.load(core::sync::atomic::Ordering::Relaxed) as u64);
-    uart.write_str("\\n");
+    uart.write_str("\n");
     let console_device = match drivers::init() {
         Ok(id) => id,
         Err(_) => {
@@ -237,6 +237,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     uart.write_str("[ OK ] PL011 registered as serial console device\n");
     sample_sync_mutex_owner(1);
     uart.write_str("[ OK ] Device registry and driver interface self-test passed\n");
+    trace_sync_mutex_owner("after_graphics_and_devices");
     uart.write_str("--------------------------------\n");
     uart.write_str("[ OK ] ARM64 entry point reached\n");
     uart.write_str("[ OK ] Stack and BSS initialized\n");
@@ -280,6 +281,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     }
 
     uart.write_str("[ OK ] Physical frame allocator initialized\n");
+    trace_sync_mutex_owner("after_frame_allocator");
     uart.write_str("Reserved frames: ");
     uart.write_dec(memory::reserved_frame_count());
     uart.write_str("\nFree frames: ");
@@ -291,6 +293,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
 
     unsafe { memory::enable_mmu_el1(); }
     uart.write_str("[ OK ] MMU enabled at EL1\n");
+    trace_sync_mutex_owner("after_mmu_enable");
 
     // Keep the early boot handoff observable while diagnosing display discovery.
     // Only dereference the FDT pointer when it lies inside the identity-mapped RAM.
@@ -466,6 +469,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     }
     uart.write_str("[ OK ] Kernel address-space restored\n");
     uart.write_str("[ OK ] Address-space switching test passed\n");
+    trace_sync_mutex_owner("after_address_space_tests");
 
     // 0.2.1: give each process the same user VA backed by a different frame.
     let process_a_frame = match memory::allocate_frame() {
@@ -560,6 +564,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     uart.write_str("[ OK ] Process lifecycle transitions passed\n");
     uart.write_str("[ OK ] Process exit status and wait passed\n");
     uart.write_str("[ OK ] Process reaping and stale-ID rejection passed\n");
+    trace_sync_mutex_owner("after_process_manager_tests");
     if !syscall::process_syscall_self_test(process_a_root, process_b_root) {
         uart.write_str("[FAIL] Process-aware syscall self-test failed\n");
         halt();
@@ -652,6 +657,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     uart.write_str("[ OK ] Kernel heap data integrity test passed\n");
     uart.write_str("[ OK ] Kernel heap free and double-free guard passed\n");
     uart.write_str("[ OK ] Kernel heap reuse/coalescing test passed\n");
+    trace_sync_mutex_owner("after_heap_tests");
     uart.write_str("Kernel heap free bytes: ");
     uart.write_dec(heap::free_bytes());
     uart.write_str("\n");
@@ -685,6 +691,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     uart.write_str("[ OK ] Task-local object handles isolated\n");
     uart.write_str("[ OK ] Object reference counting and close passed\n");
     uart.write_str("[ OK ] Stale handles rejected after task-slot cleanup\n");
+    trace_sync_mutex_owner("after_object_tests");
 
     // Configure the QEMU virt GICv2 CPU/distributor interfaces. The timer is
     // armed with IRQs still masked; the first task restore unmasks them only
@@ -694,6 +701,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         halt();
     }
     uart.write_str("[ OK ] GICv2 interrupt controller initialized\n");
+    trace_sync_mutex_owner("after_gic_init");
 
     if !scheduler::init([task_a, task_b, scheduler_monitor]) {
         uart.write_str("[FAIL] Kernel task scheduler initialization failed\n");
@@ -701,6 +709,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     }
     uart.write_str("[ OK ] Three kernel task contexts and idle context initialized\n");
     uart.write_str("[ OK ] Independent task stacks allocated\n");
+    trace_sync_mutex_owner("after_scheduler_init");
 
     // 0.2.2: bind the first two scheduled execution contexts to independent
     // process records. The monitor remains a kernel-only scheduler task.
@@ -769,7 +778,9 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     uart.write_dec(init_pid.0 as usize);
     uart.write_str("\n[ OK ] Init process scheduled for EL0 execution\n");
     uart.write_str("[ OK ] Initial userland process staged\n");
+    trace_sync_mutex_owner("after_userland_staging");
 
+    trace_sync_mutex_owner("before_timer_start");
     sample_sync_mutex_owner(2);
     if !timer::start_masked() {
         uart.write_str("[FAIL] ARM generic physical timer initialization failed\n");
@@ -777,6 +788,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     }
     uart.write_str("[ OK ] ARM generic physical timer configured (100 Hz)\n");
     uart.write_str("[ OK ] Preemptive round-robin scheduler starting\n");
+    trace_sync_mutex_owner("before_scheduler_start");
     sample_sync_mutex_owner(3);
     uart.write_str("[MUTEXSNAP] entry=");
     uart.write_hex(SYNC_MUTEX_BOOT_OWNER_ENTRY.load(core::sync::atomic::Ordering::Relaxed) as u64);
@@ -786,7 +798,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     uart.write_hex(SYNC_MUTEX_BOOT_OWNER_PRE_TIMER.load(core::sync::atomic::Ordering::Relaxed) as u64);
     uart.write_str(" pre_scheduler=");
     uart.write_hex(SYNC_MUTEX_BOOT_OWNER_PRE_SCHEDULER.load(core::sync::atomic::Ordering::Relaxed) as u64);
-    uart.write_str("\\n");
+    uart.write_str("\n");
     uart.write_str("[MUTEXWATCH] PRESTART mutex=");
     uart.write_hex((&SYNC_MUTEX as *const sync::Mutex) as usize as u64);
     uart.write_str(" owner=");
@@ -855,6 +867,16 @@ fn sample_sync_mutex_owner(slot: usize) {
         2 => SYNC_MUTEX_BOOT_OWNER_PRE_TIMER.store(owner, Ordering::Relaxed),
         _ => SYNC_MUTEX_BOOT_OWNER_PRE_SCHEDULER.store(owner, Ordering::Relaxed),
     }
+}
+
+#[inline(never)]
+fn trace_sync_mutex_owner(stage: &str) {
+    let uart = Uart;
+    uart.write_str("[MUTEXPOINT] ");
+    uart.write_str(stage);
+    uart.write_str(" owner=");
+    uart.write_hex(SYNC_MUTEX.debug_owner() as u64);
+    uart.write_str("\n");
 }
 static SYNC_SEMAPHORE: sync::Semaphore = sync::Semaphore::new(0, 1);
 static SYNC_SHARED_VALUE: core::sync::atomic::AtomicU64 =
@@ -942,7 +964,7 @@ extern "C" fn task_b() -> ! {
             Uart.write_hex(SYNC_MUTEX_BOOT_OWNER_PRE_SCHEDULER.load(core::sync::atomic::Ordering::Relaxed) as u64);
             Uart.write_str(" current=");
             Uart.write_hex(SYNC_MUTEX.debug_owner() as u64);
-            Uart.write_str("\\n");
+            Uart.write_str("\n");
             Uart.write_str("[SYNCDBG] Task B acquiring mutex; task=");
             Uart.write_dec(scheduler::current_task_id());
             Uart.write_str(" state=");
