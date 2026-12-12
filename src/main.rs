@@ -222,9 +222,19 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         halt();
     }
     trace_sync_mutex_owner("before_desktop_self_test");
-    if graphics::desktop::self_test() {
+    let desktop_self_test_passed = graphics::desktop::self_test();
+    trace_sync_mutex_owner("after_desktop_self_test");
+    if desktop_self_test_passed {
         uart.write_str("[ OK ] Initial desktop scene and window compositor self-test passed\n");
-        if graphics::desktop::advanced_interaction_self_test() && drivers::virtio_input::self_test() {
+        let advanced_interaction_passed = graphics::desktop::advanced_interaction_self_test();
+        trace_sync_mutex_owner("after_advanced_interaction_self_test");
+        let input_self_test_passed = if advanced_interaction_passed {
+            drivers::virtio_input::self_test()
+        } else {
+            false
+        };
+        trace_sync_mutex_owner("after_desktop_input_self_test");
+        if advanced_interaction_passed && input_self_test_passed {
             uart.write_str("[ OK ] Advanced hover and mouse-wheel interaction self-test passed\n");
         } else {
             uart.write_str("[FAIL] Advanced mouse interaction self-test failed\n");
