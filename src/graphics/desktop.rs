@@ -1256,9 +1256,16 @@ fn finish_test_transition(desktop: &mut Desktop, elapsed_ms: u32) -> bool {
 /// Each transition scenario gets a fresh desktop model so one unfinished
 /// transition cannot invalidate a later, unrelated input assertion.
 pub fn self_test() -> bool {
-    SELF_TEST_STAGE.store(1, Ordering::Release);
-    if !super::spatial_workspace::self_test() || !FileManager::self_test() || !super::identity::self_test()
-        || !super::living_wallpaper::self_test() { return false; }
+    // Granular diagnostics for the pre-render desktop self-test phase.
+    SELF_TEST_STAGE.store(101, Ordering::Release);
+    if !super::spatial_workspace::self_test() { return false; }
+    SELF_TEST_STAGE.store(102, Ordering::Release);
+    if !FileManager::self_test() { return false; }
+    SELF_TEST_STAGE.store(103, Ordering::Release);
+    if !super::identity::self_test() { return false; }
+    SELF_TEST_STAGE.store(104, Ordering::Release);
+    if !super::living_wallpaper::self_test() { return false; }
+    SELF_TEST_STAGE.store(105, Ordering::Release);
     // Static storage keeps this test independent of the small boot stack.
     let pixels = unsafe {
         core::slice::from_raw_parts_mut(
