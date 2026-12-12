@@ -31,6 +31,14 @@ _start:
     msr  CPACR_EL1, x9
     isb
 
+    /* Capture SYNC_MUTEX.owner before touching BSS. These probes live in .data. */
+    adrp x9, SYNC_MUTEX
+    add  x9, x9, :lo12:SYNC_MUTEX
+    ldr  x10, [x9]
+    adrp x11, SYNC_MUTEX_BOOT_OWNER_PRE_BSS
+    add  x11, x11, :lo12:SYNC_MUTEX_BOOT_OWNER_PRE_BSS
+    str  x10, [x11]
+
     adrp x1, __bss_start
     add  x1, x1, :lo12:__bss_start
     adrp x2, __bss_end
@@ -43,6 +51,14 @@ _start:
     b    1b
 
 2:
+    /* Capture again after BSS initialization, immediately before Rust entry. */
+    adrp x9, SYNC_MUTEX
+    add  x9, x9, :lo12:SYNC_MUTEX
+    ldr  x10, [x9]
+    adrp x11, SYNC_MUTEX_BOOT_OWNER_POST_BSS
+    add  x11, x11, :lo12:SYNC_MUTEX_BOOT_OWNER_POST_BSS
+    str  x10, [x11]
+
     mov  x0, x19
     bl kernel_main
 

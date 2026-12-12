@@ -773,6 +773,11 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     uart.write_str("[ OK ] ARM generic physical timer configured (100 Hz)\n");
     uart.write_str("[ OK ] Preemptive round-robin scheduler starting\n");
     sample_sync_mutex_owner(3);
+    uart.write_str("[MUTEXASM] before_bss=");
+    uart.write_hex(SYNC_MUTEX_BOOT_OWNER_PRE_BSS.load(core::sync::atomic::Ordering::Relaxed) as u64);
+    uart.write_str(" after_bss=");
+    uart.write_hex(SYNC_MUTEX_BOOT_OWNER_POST_BSS.load(core::sync::atomic::Ordering::Relaxed) as u64);
+    uart.write_str("\n");
     uart.write_str("[MUTEXSNAP] entry=");
     uart.write_hex(SYNC_MUTEX_BOOT_OWNER_ENTRY.load(core::sync::atomic::Ordering::Relaxed) as u64);
     uart.write_str(" graphics=");
@@ -824,7 +829,14 @@ static IPC_MESSAGE_SEND_FAILED: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
 static IPC_TEST_PASSED: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
-static SYNC_MUTEX: sync::Mutex = sync::Mutex::new();
+#[no_mangle]
+pub static SYNC_MUTEX: sync::Mutex = sync::Mutex::new();
+#[no_mangle]
+pub static SYNC_MUTEX_BOOT_OWNER_PRE_BSS: core::sync::atomic::AtomicUsize =
+    core::sync::atomic::AtomicUsize::new(usize::MAX);
+#[no_mangle]
+pub static SYNC_MUTEX_BOOT_OWNER_POST_BSS: core::sync::atomic::AtomicUsize =
+    core::sync::atomic::AtomicUsize::new(usize::MAX);
 static SYNC_MUTEX_BOOT_OWNER_ENTRY: core::sync::atomic::AtomicUsize =
     core::sync::atomic::AtomicUsize::new(usize::MAX);
 static SYNC_MUTEX_BOOT_OWNER_GRAPHICS: core::sync::atomic::AtomicUsize =
