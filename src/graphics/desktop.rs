@@ -24,7 +24,12 @@ static mut TEST_PIXELS: [u32; 64 * 48] = [0; 64 * 48];
 static SELF_TEST_STAGE: AtomicUsize = AtomicUsize::new(0);
 
 pub fn self_test_stage() -> usize {
-    SELF_TEST_STAGE.load(Ordering::Acquire)
+    let stage = SELF_TEST_STAGE.load(Ordering::Acquire);
+    if stage == 103 {
+        10_300 + super::identity::self_test_stage()
+    } else {
+        stage
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

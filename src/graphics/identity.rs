@@ -6,6 +6,13 @@
 
 use super::animation::{Easing, Tween};
 use super::Color;
+use core::sync::atomic::{AtomicUsize, Ordering};
+
+static IDENTITY_SELF_TEST_STAGE: AtomicUsize = AtomicUsize::new(0);
+
+pub fn self_test_stage() -> usize {
+    IDENTITY_SELF_TEST_STAGE.load(Ordering::Acquire)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IdentityMode {
@@ -187,43 +194,60 @@ impl IdentityEngine {
 
 pub fn self_test() -> bool {
     let mut identity = IdentityEngine::new();
+    IDENTITY_SELF_TEST_STAGE.store(1, Ordering::Release);
     if identity.mode() != IdentityMode::Adaptive || identity.profile_name() != "EXPLORE" { return false; }
+    IDENTITY_SELF_TEST_STAGE.store(2, Ordering::Release);
     identity.set_files_context(true);
     if identity.profile_name() != "FOCUS" { return false; }
+    IDENTITY_SELF_TEST_STAGE.store(3, Ordering::Release);
     let start = identity.accent();
     let _ = identity.advance(450);
     let middle = identity.accent();
     if middle == start || middle == Profile::Focus.accent() { return false; }
+    IDENTITY_SELF_TEST_STAGE.store(4, Ordering::Release);
     let _ = identity.advance(450);
     if identity.accent() != Profile::Focus.accent() { return false; }
+    IDENTITY_SELF_TEST_STAGE.store(5, Ordering::Release);
     identity.set_mode(IdentityMode::Unwind);
     if identity.profile_name() != "UNWIND" { return false; }
+    IDENTITY_SELF_TEST_STAGE.store(6, Ordering::Release);
     let _ = identity.advance(900);
     if identity.accent() != Profile::Unwind.accent() { return false; }
+    IDENTITY_SELF_TEST_STAGE.store(7, Ordering::Release);
     identity.set_mode(IdentityMode::Play);
     let _ = identity.advance(900);
     if identity.accent() != Profile::Play.accent() { return false; }
+    IDENTITY_SELF_TEST_STAGE.store(8, Ordering::Release);
     identity.set_mode(IdentityMode::Explore);
     let _ = identity.advance(900);
     if identity.accent() != Profile::Explore.accent() { return false; }
+    IDENTITY_SELF_TEST_STAGE.store(9, Ordering::Release);
     identity.set_mode(IdentityMode::Creative);
     let _ = identity.advance(900);
     if identity.accent() != Profile::Creative.accent() { return false; }
+    IDENTITY_SELF_TEST_STAGE.store(10, Ordering::Release);
     identity.set_mode(IdentityMode::Calm);
     let _ = identity.advance(900);
     if identity.accent() != Profile::Calm.accent() { return false; }
+    IDENTITY_SELF_TEST_STAGE.store(11, Ordering::Release);
     identity.set_mode(IdentityMode::Adaptive);
     identity.set_files_context(true);
     let _ = identity.advance(900);
     if identity.accent() != Profile::Focus.accent() { return false; }
+    IDENTITY_SELF_TEST_STAGE.store(12, Ordering::Release);
     let _ = identity.advance(15_000);
     if identity.profile_name() != "CALM" { return false; }
+    IDENTITY_SELF_TEST_STAGE.store(13, Ordering::Release);
     identity.note_pointer_activity();
     if identity.profile_name() != "FOCUS" { return false; }
+    IDENTITY_SELF_TEST_STAGE.store(14, Ordering::Release);
     let _ = identity.advance(900);
-    IdentityMode::from_index(4) == Some(IdentityMode::Unwind)
+    IDENTITY_SELF_TEST_STAGE.store(15, Ordering::Release);
+    let passed = IdentityMode::from_index(4) == Some(IdentityMode::Unwind)
         && IdentityMode::from_index(5) == Some(IdentityMode::Play)
         && IdentityMode::from_index(6) == Some(IdentityMode::Explore)
         && IdentityMode::from_index(7).is_none()
-        && IdentityMode::Calm.index() == 1
+        && IdentityMode::Calm.index() == 1;
+    if passed { IDENTITY_SELF_TEST_STAGE.store(16, Ordering::Release); }
+    passed
 }
