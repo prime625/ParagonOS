@@ -1284,23 +1284,26 @@ pub fn self_test() -> bool {
         Some(framebuffer) => framebuffer,
         None => return false,
     };
-    let initial = Desktop::new();
-    if !initial.render(&mut fb) || fb.encoded_pixel_at(0, 0).unwrap_or(0) == 0 {
+    // Reuse one Desktop value for every scenario. Keeping a separate local for
+    // each scenario made this function's optimized stack frame exceed 64 KiB,
+    // far beyond the 16 KiB boot stack, and overwrote kernel .data/.bss.
+    let mut desktop = Desktop::new();
+    if !desktop.render(&mut fb) || fb.encoded_pixel_at(0, 0).unwrap_or(0) == 0 {
         return false;
     }
     SELF_TEST_STAGE.store(2, Ordering::Release);
     // Theme and wallpaper cycles update palette and wallpaper rendering.
-    let mut appearance = Desktop::new();
+    desktop = Desktop::new();
     let before = fb.encoded_pixel_at(0, 0).unwrap_or(0);
-    if !appearance.handle_key(61, true) || !appearance.handle_key(63, true)
-        || !appearance.render(&mut fb)
+    if !desktop.handle_key(61, true) || !desktop.handle_key(63, true)
+        || !desktop.render(&mut fb)
         || fb.encoded_pixel_at(0, 0).unwrap_or(0) == before
         || !super::theme::self_test()
     { return false; }
     let theme_click = PointerEvent::press(70, 325);
     let wallpaper_click = PointerEvent::press(70, 350);
-    if !appearance.handle_pointer(theme_click, DESIGN_WIDTH, DESIGN_HEIGHT)
-        || !appearance.handle_pointer(wallpaper_click, DESIGN_WIDTH, DESIGN_HEIGHT)
+    if !desktop.handle_pointer(theme_click, DESIGN_WIDTH, DESIGN_HEIGHT)
+        || !desktop.handle_pointer(wallpaper_click, DESIGN_WIDTH, DESIGN_HEIGHT)
     { return false; }
 
     SELF_TEST_STAGE.store(3, Ordering::Release);
@@ -1308,120 +1311,120 @@ pub fn self_test() -> bool {
     let height = DESIGN_HEIGHT;
 
     // Keyboard launch and Escape-close transitions.
-    let mut keyboard = Desktop::new();
-    if !keyboard.handle_key(60, true)
-        || keyboard.active_title() != Some("FILES")
-        || !finish_test_transition(&mut keyboard, 300)
-        || !keyboard.window_visible(AppId::Files)
-        || !keyboard.handle_key(1, true)
-        || !finish_test_transition(&mut keyboard, 220)
-        || keyboard.window_visible(AppId::Files)
+    desktop = Desktop::new();
+    if !desktop.handle_key(60, true)
+        || desktop.active_title() != Some("FILES")
+        || !finish_test_transition(&mut desktop, 300)
+        || !desktop.window_visible(AppId::Files)
+        || !desktop.handle_key(1, true)
+        || !finish_test_transition(&mut desktop, 220)
+        || desktop.window_visible(AppId::Files)
     {
         return false;
     }
 
     SELF_TEST_STAGE.store(4, Ordering::Release);
-    // Keyboard launcher toggle, app selection, and Escape dismissal.
-    let mut launcher = Desktop::new();
-    if !launcher.handle_key(62, true) || !launcher.launcher_open
-        || !launcher.render(&mut fb)
-        || !launcher.handle_pointer(PointerEvent::press(240, 290), width, height)
-        || launcher.launcher_open
-        || launcher.active_title() != Some("FILES")
-        || !finish_test_transition(&mut launcher, 300)
-        || !launcher.handle_key(62, true) || !launcher.handle_key(1, true)
-        || launcher.launcher_open
+    // Keyboard desktop toggle, app selection, and Escape dismissal.
+    desktop = Desktop::new();
+    if !desktop.handle_key(62, true) || !desktop.launcher_open
+        || !desktop.render(&mut fb)
+        || !desktop.handle_pointer(PointerEvent::press(240, 290), width, height)
+        || desktop.launcher_open
+        || desktop.active_title() != Some("FILES")
+        || !finish_test_transition(&mut desktop, 300)
+        || !desktop.handle_key(62, true) || !desktop.handle_key(1, true)
+        || desktop.launcher_open
     {
         return false;
     }
 
-    // Pointer hover and keyboard focus share the same Orbit Deck selection.
-    let mut pointer_selection = Desktop::new();
-    if !pointer_selection.handle_key(62, true)
-        || !pointer_selection.pointer_hover(320, 290, width, height)
-        || pointer_selection.launcher_selection != 1
-        || pointer_selection.hovered != Some(HoverTarget::FilesTile)
-        || !pointer_selection.pointer_hover(320, 205, width, height)
-        || pointer_selection.launcher_selection != 0
-        || pointer_selection.hovered != Some(HoverTarget::WelcomeTile)
+    // Pointer hover and desktop focus share the same Orbit Deck selection.
+    desktop = Desktop::new();
+    if !desktop.handle_key(62, true)
+        || !desktop.pointer_hover(320, 290, width, height)
+        || desktop.launcher_selection != 1
+        || desktop.hovered != Some(HoverTarget::FilesTile)
+        || !desktop.pointer_hover(320, 205, width, height)
+        || desktop.launcher_selection != 0
+        || desktop.hovered != Some(HoverTarget::WelcomeTile)
     {
         return false;
     }
 
     // Orbit Deck continuously advances its native orbit animation while open.
-    let mut orbit_animation = Desktop::new();
-    if !orbit_animation.handle_key(62, true)
-        || !orbit_animation.has_active_animations()
-        || !orbit_animation.advance_animations(100)
-        || orbit_animation.launcher_phase_ms != 100
+    desktop = Desktop::new();
+    if !desktop.handle_key(62, true)
+        || !desktop.has_active_animations()
+        || !desktop.advance_animations(100)
+        || desktop.launcher_phase_ms != 100
         || orbit_position(0) == orbit_position(100)
-        || !orbit_animation.render(&mut fb)
+        || !desktop.render(&mut fb)
     {
         return false;
     }
 
     // Butterfly-to-deck expansion and reverse contraction are both timed.
-    let mut launcher_motion = Desktop::new();
-    if !launcher_motion.handle_key(62, true)
-        || launcher_motion.launcher_progress_ms != 0
-        || !launcher_motion.advance_animations(130)
-        || launcher_motion.launcher_progress_ms != 130
-        || !launcher_motion.render(&mut fb)
-        || !launcher_motion.handle_key(1, true)
-        || !launcher_motion.advance_animations(65)
-        || launcher_motion.launcher_progress_ms != 65
-        || !launcher_motion.advance_animations(100)
-        || launcher_motion.launcher_progress_ms != 0
-        || launcher_motion.has_active_animations()
+    desktop = Desktop::new();
+    if !desktop.handle_key(62, true)
+        || desktop.launcher_progress_ms != 0
+        || !desktop.advance_animations(130)
+        || desktop.launcher_progress_ms != 130
+        || !desktop.render(&mut fb)
+        || !desktop.handle_key(1, true)
+        || !desktop.advance_animations(65)
+        || desktop.launcher_progress_ms != 65
+        || !desktop.advance_animations(100)
+        || desktop.launcher_progress_ms != 0
+        || desktop.has_active_animations()
     {
         return false;
     }
 
-    // Orbit Deck keyboard selection and Enter launch.
-    let mut orbit_keys = Desktop::new();
-    if !orbit_keys.handle_key(62, true)
-        || !orbit_keys.handle_key(106, true)
-        || orbit_keys.launcher_selection != 1
-        || !orbit_keys.handle_key(28, true)
-        || orbit_keys.launcher_open
-        || orbit_keys.active_title() != Some("FILES")
-        || !finish_test_transition(&mut orbit_keys, 300)
+    // Orbit Deck desktop selection and Enter launch.
+    desktop = Desktop::new();
+    if !desktop.handle_key(62, true)
+        || !desktop.handle_key(106, true)
+        || desktop.launcher_selection != 1
+        || !desktop.handle_key(28, true)
+        || desktop.launcher_open
+        || desktop.active_title() != Some("FILES")
+        || !finish_test_transition(&mut desktop, 300)
     {
         return false;
     }
 
     SELF_TEST_STAGE.store(5, Ordering::Release);
     // Launcher rail click and animated close.
-    let mut pointer = Desktop::new();
-    if !pointer.handle_pointer(PointerEvent::press(80, 190), width, height)
-        || !finish_test_transition(&mut pointer, 300)
-        || !pointer.window_visible(AppId::Files)
-        || pointer.active_title() != Some("FILES")
+    desktop = Desktop::new();
+    if !desktop.handle_pointer(PointerEvent::press(80, 190), width, height)
+        || !finish_test_transition(&mut desktop, 300)
+        || !desktop.window_visible(AppId::Files)
+        || desktop.active_title() != Some("FILES")
     {
         return false;
     }
     let close_x = 194 + 414 - 25 + 4;
     let close_y = 98 + 7 + 4;
-    if !pointer.handle_pointer(PointerEvent::press(close_x, close_y), width, height)
-        || !finish_test_transition(&mut pointer, 220)
-        || pointer.window_visible(AppId::Files)
+    if !desktop.handle_pointer(PointerEvent::press(close_x, close_y), width, height)
+        || !finish_test_transition(&mut desktop, 220)
+        || desktop.window_visible(AppId::Files)
     {
         return false;
     }
 
     SELF_TEST_STAGE.store(5, Ordering::Release);
     // Welcome call-to-action launches Files.
-    let mut welcome = Desktop::new();
-    if !welcome.handle_pointer(PointerEvent::press(230, 320), width, height)
-        || !finish_test_transition(&mut welcome, 300)
-        || !welcome.window_visible(AppId::Files)
+    desktop = Desktop::new();
+    if !desktop.handle_pointer(PointerEvent::press(230, 320), width, height)
+        || !finish_test_transition(&mut desktop, 300)
+        || !desktop.window_visible(AppId::Files)
     {
         return false;
     }
 
     SELF_TEST_STAGE.store(6, Ordering::Release);
     // Minimize and restore through the dock, then exercise drag/maximize/resize.
-    let mut desktop = Desktop::new();
+    desktop = Desktop::new();
     if !desktop.handle_pointer(PointerEvent::press(80, 190), width, height)
         || !finish_test_transition(&mut desktop, 300)
         || !desktop.window_visible(AppId::Files)
