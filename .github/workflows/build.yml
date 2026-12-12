@@ -75,10 +75,22 @@ jobs:
           PARAGON_SERVICE_ELF: target-user/aarch64-unknown-none/release/paragon-service
           PARAGON_SHELL_ELF: target-user/aarch64-unknown-none/release/paragon-shell
           PARAGON_HELLO_ELF: target-user/aarch64-unknown-none/release/paragon-hello
-          RUSTFLAGS: "-C debuginfo=2 -C link-arg=-Map=build-output/paragonos.map"
         run: |
           set -euo pipefail
           mkdir -p build-output
+
+          # RUSTFLAGS overrides .cargo/config.toml completely. Preserve the
+          # kernel linker script and target settings while enabling diagnostics.
+          KERNEL_LINKER="${GITHUB_WORKSPACE}/linker.ld"
+          if [ ! -f "$KERNEL_LINKER" ]; then
+            echo "ERROR: Kernel linker script not found: $KERNEL_LINKER"
+            exit 1
+          fi
+
+          US=$'\x1f'
+          export CARGO_ENCODED_RUSTFLAGS="-C${US}debuginfo=2${US}-C${US}link-arg=-T${KERNEL_LINKER}${US}-C${US}link-arg=--gc-sections${US}-C${US}relocation-model=static${US}-C${US}code-model=small${US}-C${US}target-feature=-neon,-fp-armv8${US}-C${US}link-arg=-Map=${GITHUB_WORKSPACE}/build-output/paragonos.map"
+
+          echo "Using kernel linker script: $KERNEL_LINKER"
           cargo build --release --target aarch64-unknown-none
 
       # Preserve the kernel and symbols BEFORE QEMU runs. This step must not
