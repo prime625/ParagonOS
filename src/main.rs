@@ -887,10 +887,35 @@ extern "C" fn task_b() -> ! {
             // Acquire the mutex BEFORE waking the monitor. Sending IPC first
             // allowed the monitor to race ahead, acquire the mutex itself,
             // and invert the ownership order this regression test expects.
-            Uart.write_str("[SYNCDBG] Task B acquiring mutex\n");
+            Uart.write_str("[SYNCDBG] Task B acquiring mutex; task=");
+            Uart.write_dec(scheduler::current_task_id());
+            Uart.write_str(" state=");
+            Uart.write_dec(match scheduler::task_state(scheduler::current_task_id()) {
+                Some(scheduler::TaskState::Ready) => 0,
+                Some(scheduler::TaskState::Running) => 1,
+                Some(scheduler::TaskState::Blocked) => 2,
+                Some(scheduler::TaskState::Exited) => 3,
+                _ => 4,
+            });
+            Uart.write_str(" locked=");
+            Uart.write_dec(SYNC_MUTEX.is_locked() as usize);
+            Uart.write_str("\n");
             let guard = match SYNC_MUTEX.lock() {
-                Ok(guard) => guard,
-                Err(_) => {
+                Ok(guard) => {
+                    Uart.write_str("[SYNCDBG] Task B acquired mutex\n");
+                    guard
+                },
+                Err(error) => {
+                    Uart.write_str("[FAIL] Task B mutex lock error=");
+                    Uart.write_dec(match error {
+                        sync::SyncError::NotTaskContext => 1,
+                        sync::SyncError::RecursiveLock => 2,
+                        sync::SyncError::NotOwner => 3,
+                        sync::SyncError::SemaphoreFull => 4,
+                    });
+                    Uart.write_str(" current_task=");
+                    Uart.write_dec(scheduler::current_task_id());
+                    Uart.write_str("\n");
                     IPC_MESSAGE_SEND_FAILED.store(true, core::sync::atomic::Ordering::Release);
                     scheduler::exit_current();
                 }
