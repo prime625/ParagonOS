@@ -51,6 +51,11 @@ fn halt() -> ! {
 pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     sample_sync_mutex_owner(0);
     let uart = Uart;
+    uart.write_str("[MUTEXASM-EARLY] before_bss=");
+    uart.write_hex(SYNC_MUTEX_BOOT_OWNER_PRE_BSS.load(core::sync::atomic::Ordering::Relaxed) as u64);
+    uart.write_str(" after_bss=");
+    uart.write_hex(SYNC_MUTEX_BOOT_OWNER_POST_BSS.load(core::sync::atomic::Ordering::Relaxed) as u64);
+    uart.write_str("\\n");
     let console_device = match drivers::init() {
         Ok(id) => id,
         Err(_) => {
@@ -773,11 +778,6 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     uart.write_str("[ OK ] ARM generic physical timer configured (100 Hz)\n");
     uart.write_str("[ OK ] Preemptive round-robin scheduler starting\n");
     sample_sync_mutex_owner(3);
-    uart.write_str("[MUTEXASM] before_bss=");
-    uart.write_hex(SYNC_MUTEX_BOOT_OWNER_PRE_BSS.load(core::sync::atomic::Ordering::Relaxed) as u64);
-    uart.write_str(" after_bss=");
-    uart.write_hex(SYNC_MUTEX_BOOT_OWNER_POST_BSS.load(core::sync::atomic::Ordering::Relaxed) as u64);
-    uart.write_str("\n");
     uart.write_str("[MUTEXSNAP] entry=");
     uart.write_hex(SYNC_MUTEX_BOOT_OWNER_ENTRY.load(core::sync::atomic::Ordering::Relaxed) as u64);
     uart.write_str(" graphics=");
