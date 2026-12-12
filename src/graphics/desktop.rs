@@ -1185,6 +1185,10 @@ pub fn notification_interaction_self_test() -> bool {
 
     // F10 enables quiet mode: ordinary notices remain stored but do not toast.
     if !desktop.handle_key(68, true) || !desktop.notifications.do_not_disturb() { return false; }
+    // The first notification's toast is still active. Let it expire before
+    // checking that DND suppresses a newly published ordinary notification.
+    if !desktop.notifications.advance(3_600)
+        || desktop.notifications.toast_progress_ms().is_some() { return false; }
     desktop.notify(
         "TEST", "Quiet notification", "Stored without interrupting the user.",
         super::notifications::Priority::Normal,
