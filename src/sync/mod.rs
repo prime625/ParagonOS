@@ -212,6 +212,12 @@ impl Mutex {
         Ok(())
     }
 
+    /// Diagnostic-only snapshot of the raw owner value. `usize::MAX` means unlocked.
+    #[inline(never)]
+    pub(crate) fn debug_owner(&self) -> usize {
+        self.owner.load(Ordering::Acquire)
+    }
+
     pub fn is_locked(&self) -> bool {
         self.owner.load(Ordering::Acquire) != NO_OWNER
     }

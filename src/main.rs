@@ -769,8 +769,12 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     }
     uart.write_str("[ OK ] ARM generic physical timer configured (100 Hz)\n");
     uart.write_str("[ OK ] Preemptive round-robin scheduler starting\n");
-    uart.write_str("[SYNCDBG] mutex immediately before scheduler start: locked=");
-    uart.write_dec(SYNC_MUTEX.is_locked() as usize);
+    uart.write_str("[MUTEXWATCH] PRESTART mutex=");
+    uart.write_hex((&SYNC_MUTEX as *const sync::Mutex) as usize as u64);
+    uart.write_str(" owner=");
+    let prestart_owner = SYNC_MUTEX.debug_owner();
+    if prestart_owner == usize::MAX { uart.write_str("NONE"); }
+    else { uart.write_dec(prestart_owner); }
     uart.write_str("\n");
 
     scheduler::start()
@@ -808,6 +812,32 @@ static IPC_MESSAGE_SEND_FAILED: core::sync::atomic::AtomicBool =
 static IPC_TEST_PASSED: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
 static SYNC_MUTEX: sync::Mutex = sync::Mutex::new();
+static SYNC_MUTEX_LAST_SAMPLED_OWNER: core::sync::atomic::AtomicUsize =
+    core::sync::atomic::AtomicUsize::new(usize::MAX);
+
+/// Called around scheduler context selection to identify when the mutex owner
+/// changes outside a traced Mutex::try_lock()/unlock() operation.
+pub(crate) fn trace_sync_mutex_owner(stage: usize, task: usize) {
+    use core::sync::atomic::Ordering;
+    let owner = SYNC_MUTEX.debug_owner();
+    let previous = SYNC_MUTEX_LAST_SAMPLED_OWNER.swap(owner, Ordering::AcqRel);
+    if previous != owner {
+        let uart = Uart;
+        uart.write_str("[MUTEXWATCH] owner changed stage=");
+        uart.write_dec(stage);
+        uart.write_str(" task=");
+        uart.write_dec(task);
+        uart.write_str(" mutex=");
+        uart.write_hex((&SYNC_MUTEX as *const sync::Mutex) as usize as u64);
+        uart.write_str(" previous=");
+        if previous == usize::MAX { uart.write_str("NONE"); }
+        else { uart.write_dec(previous); }
+        uart.write_str(" current=");
+        if owner == usize::MAX { uart.write_str("NONE"); }
+        else { uart.write_dec(owner); }
+        uart.write_str("\n");
+    }
+}
 static SYNC_SEMAPHORE: sync::Semaphore = sync::Semaphore::new(0, 1);
 static SYNC_SHARED_VALUE: core::sync::atomic::AtomicU64 =
     core::sync::atomic::AtomicU64::new(0);
