@@ -56,6 +56,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     uart.write_str(" after_bss=");
     uart.write_hex(SYNC_MUTEX_BOOT_OWNER_POST_BSS.load(core::sync::atomic::Ordering::Relaxed) as u64);
     uart.write_str("\n");
+    trace_sync_mutex_owner("before_driver_init");
     let console_device = match drivers::init() {
         Ok(id) => id,
         Err(_) => {
@@ -63,10 +64,12 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
             halt();
         }
     };
+    trace_sync_mutex_owner("before_driver_self_test");
     if !drivers::self_test(console_device) {
         uart.write_str("[FAIL] Device registry self-test failed\n");
         halt();
     }
+    trace_sync_mutex_owner("before_virtio_block_init");
     let block_device = match drivers::virtio_blk::init() {
         Ok(id) => id,
         Err(error) => {
@@ -80,20 +83,26 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         uart.write_str("[FAIL] Registered block device metadata missing\n");
         halt();
     }
+    trace_sync_mutex_owner("before_virtio_input_init");
     if drivers::virtio_input::init().is_err() {
         uart.write_str("[FAIL] VirtIO keyboard/mouse initialization failed\n");
         halt();
     }
     drivers::finish_registration();
+    trace_sync_mutex_owner("after_driver_registration");
+    trace_sync_mutex_owner("before_disk_persistence_test");
     let disk_test = match drivers::virtio_blk::persistence_self_test() {
         Ok(persisted) => persisted,
         Err(_) => { uart.write_str("[FAIL] VirtIO block read/write self-test failed\n"); halt(); }
     };
+    trace_sync_mutex_owner("before_filesystem_init");
     if fs::init().is_err() {
         uart.write_str("[FAIL] Persistent VFS mount/format failed\\n");
         halt();
     }
+    trace_sync_mutex_owner("after_filesystem_init");
     uart.write_str("[ OK ] Persistent VFS mounted from virtio-blk0\\n");
+    trace_sync_mutex_owner("before_filesystem_self_test");
     if fs::self_test() {
         uart.write_str("[ OK ] Persistent VFS create/read/write/remove test passed\\n");
     } else {
@@ -103,6 +112,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     if fs::reboot_marker_present() {
         uart.write_str("[ OK ] Persistent VFS file survived reboot\\n");
     }
+    trace_sync_mutex_owner("before_file_manager_fs_test");
     if graphics::file_manager::FileManager::filesystem_self_test() {
         uart.write_str("[ OK ] File manager browse, create, advanced editor, preview, and safe-delete integration test passed\n");
     } else {
@@ -128,6 +138,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     uart.write_str("[ OK ] PL011 UART receive path initialized\n");
     uart.write_str("[ OK ] VirtIO keyboard event queue initialized\n");
     uart.write_str("[ OK ] VirtIO relative mouse event queue initialized\n");
+    trace_sync_mutex_owner("before_input_self_test");
     if drivers::virtio_input::self_test() && drivers::virtio_input::is_initialized() {
         uart.write_str("[ OK ] Keyboard, mouse, and normalized input event self-test passed\n");
     } else {
@@ -135,6 +146,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         halt();
     }
     uart.write_str("[ OK ] Device-driver framework initialized\n");
+    trace_sync_mutex_owner("before_graphics_self_test");
     if graphics::self_test() {
         uart.write_str("[ OK ] Software framebuffer foundation self-test passed\n");
         uart.write_str("[ OK ] RGB/BGR pixel formats, clipping, stride, and primitives passed\n");
@@ -142,18 +154,21 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         uart.write_str("[FAIL] Software framebuffer foundation self-test failed\n");
         halt();
     }
+    trace_sync_mutex_owner("before_branding_self_test");
     if graphics::branding::self_test() {
         uart.write_str("[ OK ] Paragon butterfly branding sprite and rendering self-test passed\n");
     } else {
         uart.write_str("[FAIL] Paragon butterfly branding self-test failed\n");
         halt();
     }
+    trace_sync_mutex_owner("before_ui_self_test");
     if graphics::ui::self_test() {
         uart.write_str("[ OK ] Reusable native panels, buttons, app cards, and icon components self-test passed\n");
     } else {
         uart.write_str("[FAIL] Native UI component self-test failed\n");
         halt();
     }
+    trace_sync_mutex_owner("before_text_self_test");
     if graphics::text::self_test() {
         uart.write_str("[ OK ] Built-in 5x7 bitmap font and text layout self-test passed\n");
         uart.write_str("[ OK ] Scaled glyphs, multiline layout, and clipped text rendering passed\n");
@@ -161,30 +176,35 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         uart.write_str("[FAIL] Bitmap font and text renderer self-test failed\n");
         halt();
     }
+    trace_sync_mutex_owner("before_animation_self_test");
     if graphics::animation::self_test() {
         uart.write_str("[ OK ] Animation tween, easing, spring, color, geometry, and timeline self-tests passed\n");
     } else {
         uart.write_str("[FAIL] Animation engine self-test failed\n");
         halt();
     }
+    trace_sync_mutex_owner("before_theme_self_test");
     if graphics::theme::self_test() {
         uart.write_str("[ OK ] Desktop theme palettes and wallpaper presets self-test passed\n");
     } else {
         uart.write_str("[FAIL] Desktop theme and wallpaper self-test failed\n");
         halt();
     }
+    trace_sync_mutex_owner("before_identity_self_test");
     if graphics::identity::self_test() {
         uart.write_str("[ OK ] Adaptive Identity 2.0 modes, context adaptation, ambient tint, and color transitions self-test passed\n");
     } else {
         uart.write_str("[FAIL] Adaptive Identity 2.0 engine self-test failed\n");
         halt();
     }
+    trace_sync_mutex_owner("before_living_wallpaper_self_test");
     if graphics::living_wallpaper::self_test() {
         uart.write_str("[ OK ] Living Wallpaper 2.1 aurora, ambient glow, particles, configuration, and animation self-test passed\n");
     } else {
         uart.write_str("[FAIL] Living Wallpaper 2.1 self-test failed\n");
         halt();
     }
+    trace_sync_mutex_owner("before_spatial_workspace_self_test");
     if graphics::spatial_workspace::self_test() {
         uart.write_str("[ OK ] Spatial workspace navigation, overview, and transition self-test passed\n");
     } else {
@@ -194,12 +214,14 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     // Temporary isolation experiment: bypass the new 2.3.0 notification
     // queue self-test while retaining the notification implementation.
     uart.write_str("[DIAG] Notification queue self-test bypassed for scheduler isolation\n");
+    trace_sync_mutex_owner("before_preferences_self_test");
     if graphics::preferences::self_test() {
         uart.write_str("[ OK ] Persistent desktop preference save/load/checksum test passed\n");
     } else {
         uart.write_str("[FAIL] Persistent desktop preference test failed\n");
         halt();
     }
+    trace_sync_mutex_owner("before_desktop_self_test");
     if graphics::desktop::self_test() {
         uart.write_str("[ OK ] Initial desktop scene and window compositor self-test passed\n");
         if graphics::desktop::advanced_interaction_self_test() && drivers::virtio_input::self_test() {
@@ -227,6 +249,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         uart.write_str("\n");
         halt();
     }
+    trace_sync_mutex_owner("before_display_self_test");
     if drivers::display::self_test() {
         uart.write_str("[ OK ] Memory-mapped display driver self-test passed\n");
         uart.write_str("[ OK ] Volatile framebuffer writes and software presentation passed\n");
