@@ -49,6 +49,7 @@ fn halt() -> ! {
 
 #[no_mangle]
 pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
+    sample_sync_mutex_owner(0);
     let uart = Uart;
     let console_device = match drivers::init() {
         Ok(id) => id,
@@ -229,6 +230,7 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         halt();
     }
     uart.write_str("[ OK ] PL011 registered as serial console device\n");
+    sample_sync_mutex_owner(1);
     uart.write_str("[ OK ] Device registry and driver interface self-test passed\n");
     uart.write_str("--------------------------------\n");
     uart.write_str("[ OK ] ARM64 entry point reached\n");
@@ -763,12 +765,23 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     uart.write_str("\n[ OK ] Init process scheduled for EL0 execution\n");
     uart.write_str("[ OK ] Initial userland process staged\n");
 
+    sample_sync_mutex_owner(2);
     if !timer::start_masked() {
         uart.write_str("[FAIL] ARM generic physical timer initialization failed\n");
         halt();
     }
     uart.write_str("[ OK ] ARM generic physical timer configured (100 Hz)\n");
     uart.write_str("[ OK ] Preemptive round-robin scheduler starting\n");
+    sample_sync_mutex_owner(3);
+    uart.write_str("[MUTEXSNAP] entry=");
+    uart.write_hex(SYNC_MUTEX_BOOT_OWNER_ENTRY.load(core::sync::atomic::Ordering::Relaxed) as u64);
+    uart.write_str(" graphics=");
+    uart.write_hex(SYNC_MUTEX_BOOT_OWNER_GRAPHICS.load(core::sync::atomic::Ordering::Relaxed) as u64);
+    uart.write_str(" pre_timer=");
+    uart.write_hex(SYNC_MUTEX_BOOT_OWNER_PRE_TIMER.load(core::sync::atomic::Ordering::Relaxed) as u64);
+    uart.write_str(" pre_scheduler=");
+    uart.write_hex(SYNC_MUTEX_BOOT_OWNER_PRE_SCHEDULER.load(core::sync::atomic::Ordering::Relaxed) as u64);
+    uart.write_str("\\n");
     uart.write_str("[MUTEXWATCH] PRESTART mutex=");
     uart.write_hex((&SYNC_MUTEX as *const sync::Mutex) as usize as u64);
     uart.write_str(" owner=");
@@ -812,30 +825,23 @@ static IPC_MESSAGE_SEND_FAILED: core::sync::atomic::AtomicBool =
 static IPC_TEST_PASSED: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
 static SYNC_MUTEX: sync::Mutex = sync::Mutex::new();
-static SYNC_MUTEX_LAST_SAMPLED_OWNER: core::sync::atomic::AtomicUsize =
+static SYNC_MUTEX_BOOT_OWNER_ENTRY: core::sync::atomic::AtomicUsize =
+    core::sync::atomic::AtomicUsize::new(usize::MAX);
+static SYNC_MUTEX_BOOT_OWNER_GRAPHICS: core::sync::atomic::AtomicUsize =
+    core::sync::atomic::AtomicUsize::new(usize::MAX);
+static SYNC_MUTEX_BOOT_OWNER_PRE_TIMER: core::sync::atomic::AtomicUsize =
+    core::sync::atomic::AtomicUsize::new(usize::MAX);
+static SYNC_MUTEX_BOOT_OWNER_PRE_SCHEDULER: core::sync::atomic::AtomicUsize =
     core::sync::atomic::AtomicUsize::new(usize::MAX);
 
-/// Called around scheduler context selection to identify when the mutex owner
-/// changes outside a traced Mutex::try_lock()/unlock() operation.
-pub(crate) fn trace_sync_mutex_owner(stage: usize, task: usize) {
+fn sample_sync_mutex_owner(slot: usize) {
     use core::sync::atomic::Ordering;
     let owner = SYNC_MUTEX.debug_owner();
-    let previous = SYNC_MUTEX_LAST_SAMPLED_OWNER.swap(owner, Ordering::AcqRel);
-    if previous != owner {
-        let uart = Uart;
-        uart.write_str("[MUTEXWATCH] owner changed stage=");
-        uart.write_dec(stage);
-        uart.write_str(" task=");
-        uart.write_dec(task);
-        uart.write_str(" mutex=");
-        uart.write_hex((&SYNC_MUTEX as *const sync::Mutex) as usize as u64);
-        uart.write_str(" previous=");
-        if previous == usize::MAX { uart.write_str("NONE"); }
-        else { uart.write_dec(previous); }
-        uart.write_str(" current=");
-        if owner == usize::MAX { uart.write_str("NONE"); }
-        else { uart.write_dec(owner); }
-        uart.write_str("\n");
+    match slot {
+        0 => SYNC_MUTEX_BOOT_OWNER_ENTRY.store(owner, Ordering::Relaxed),
+        1 => SYNC_MUTEX_BOOT_OWNER_GRAPHICS.store(owner, Ordering::Relaxed),
+        2 => SYNC_MUTEX_BOOT_OWNER_PRE_TIMER.store(owner, Ordering::Relaxed),
+        _ => SYNC_MUTEX_BOOT_OWNER_PRE_SCHEDULER.store(owner, Ordering::Relaxed),
     }
 }
 static SYNC_SEMAPHORE: sync::Semaphore = sync::Semaphore::new(0, 1);
@@ -914,6 +920,17 @@ extern "C" fn task_b() -> ! {
             // Acquire the mutex BEFORE waking the monitor. Sending IPC first
             // allowed the monitor to race ahead, acquire the mutex itself,
             // and invert the ownership order this regression test expects.
+            Uart.write_str("[MUTEXSNAP] at_task_b entry=");
+            Uart.write_hex(SYNC_MUTEX_BOOT_OWNER_ENTRY.load(core::sync::atomic::Ordering::Relaxed) as u64);
+            Uart.write_str(" graphics=");
+            Uart.write_hex(SYNC_MUTEX_BOOT_OWNER_GRAPHICS.load(core::sync::atomic::Ordering::Relaxed) as u64);
+            Uart.write_str(" pre_timer=");
+            Uart.write_hex(SYNC_MUTEX_BOOT_OWNER_PRE_TIMER.load(core::sync::atomic::Ordering::Relaxed) as u64);
+            Uart.write_str(" pre_scheduler=");
+            Uart.write_hex(SYNC_MUTEX_BOOT_OWNER_PRE_SCHEDULER.load(core::sync::atomic::Ordering::Relaxed) as u64);
+            Uart.write_str(" current=");
+            Uart.write_hex(SYNC_MUTEX.debug_owner() as u64);
+            Uart.write_str("\\n");
             Uart.write_str("[SYNCDBG] Task B acquiring mutex; task=");
             Uart.write_dec(scheduler::current_task_id());
             Uart.write_str(" state=");

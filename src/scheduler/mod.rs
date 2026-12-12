@@ -227,7 +227,6 @@ pub fn on_timer_tick(context: *mut InterruptContext) -> *mut InterruptContext {
         let uart = crate::drivers::uart::Uart;
         let tasks = addr_of_mut!(TASKS) as *mut TaskControlBlock;
         let current = CURRENT_TASK;
-        crate::trace_sync_mutex_owner(0, current);
         if trace {
             uart.write_str("[CTXDBG] enter current="); uart.write_dec(current);
             uart.write_str(" context="); uart.write_hex(context as usize as u64);
@@ -264,7 +263,6 @@ pub fn on_timer_tick(context: *mut InterruptContext) -> *mut InterruptContext {
             selected = IDLE_TASK_ID;
         }
         CURRENT_TASK = selected;
-        crate::trace_sync_mutex_owner(1, selected);
         (*tasks.add(selected)).state = TaskState::Running;
         let selected_pid = (*tasks.add(selected)).process_id;
         let selected_root = (*tasks.add(selected)).address_space_root;
