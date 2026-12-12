@@ -175,6 +175,15 @@ impl Desktop {
         }
     }
 
+    /// Publish a native system or application notification.
+    pub fn notify(&mut self, source: &'static str, title: &'static str, detail: &'static str,
+        priority: super::notifications::Priority) -> u32 {
+        self.notifications.publish(source, title, detail, priority)
+    }
+
+    pub fn notification_count(&self) -> usize { self.notifications.len() }
+    pub fn unread_notification_count(&self) -> usize { self.notifications.unread_count() }
+
     pub fn active_title(&self) -> Option<&'static str> {
         self.windows.get(self.active)
             .filter(|window| window.visible && !window.minimized && window.workspace == self.spatial.active())
@@ -212,11 +221,6 @@ impl Desktop {
     pub fn wallpaper_effects(&self) -> super::living_wallpaper::WallpaperEffects {
         self.living_wallpaper.effects()
     }
-
-    /// Queue a native notification from a kernel or desktop subsystem.
-    pub fn notify(&mut self, title: &'static str, message: &'static str, timestamp: &'static str) {
-        self.notifications.push(title, message, timestamp);
-    }
     fn cycle_identity(&mut self) { self.identity.cycle_mode(); let _ = self.save_preferences(); }
 
     fn focus_next_window(&mut self) -> bool {
@@ -240,16 +244,15 @@ impl Desktop {
         if code == 29 || code == 97 { self.control_down = pressed; return false; }
         if !pressed { return false; }
         self.identity.note_keyboard_activity();
+        if code == 67 { self.notifications.toggle_panel(); return true; } // F9
+        if code == 68 { self.notifications.toggle_do_not_disturb(); return true; } // F10
+        if self.notifications.is_open() && code == 1 { self.notifications.close_panel(); return true; }
         if self.control_down && self.alt_down {
             match code {
                 105 => return self.switch_workspace_previous(),
                 106 => return self.switch_workspace_next(),
                 _ => {}
             }
-        }
-        if code == 67 { self.notifications.toggle(); return true; }
-        if self.notifications.is_open() {
-            return match code { 1 | 67 => { self.notifications.close(); true }, 62 => { self.notifications.dismiss_all(); true }, _ => false };
         }
         if code == 66 { self.spatial.toggle_overview(); return true; }
         if self.spatial.overview_open() {
@@ -356,6 +359,27 @@ impl Desktop {
         }
         self.identity.note_pointer_activity();
         self.hovered = self.hit_test_hover(event.x, event.y, width, height);
+        if self.notifications.is_open() {
+            let px = event.x.saturating_mul(DESIGN_WIDTH) / width;
+            let py = event.y.saturating_mul(DESIGN_HEIGHT) / height;
+            if Rect::new(370, 38, 262, 390).contains(px, py) {
+                if Rect::new(132, 3, 48, 23).contains(px, py) { self.notifications.close_panel(); return true; }
+                if Rect::new(588, 44, 34, 22).contains(px, py) { self.notifications.close_panel(); return true; }
+                if Rect::new(386, 88, 112, 28).contains(px, py) { self.notifications.toggle_do_not_disturb(); return true; }
+                if Rect::new(510, 88, 108, 28).contains(px, py) { self.notifications.clear(); return true; }
+                for index in 0..self.notifications.len().min(5) {
+                    let row_y = 130 + index * 52;
+                    if Rect::new(592, row_y, 26, 40).contains(px, py) {
+                        if let Some(item) = self.notifications.get(index) { let id = item.id; self.notifications.dismiss(id); }
+                        return true;
+                    }
+                }
+                return true;
+            }
+            self.notifications.close_panel();
+            if Rect::new(132, 3, 48, 23).contains(px, py) { return true; }
+            return true;
+        }
         if self.control_center_open {
             let theme = scaled_rect(Rect::new(204, 150, 232, 42), width, height);
             let wallpaper = scaled_rect(Rect::new(204, 208, 232, 42), width, height);
@@ -397,30 +421,20 @@ impl Desktop {
             self.launcher_open = false;
             return true;
         }
+        if scaled_rect(Rect::new(132, 3, 48, 23), width, height).contains(event.x, event.y) {
+            self.notifications.toggle_panel();
+            self.launcher_open = false;
+            return true;
+        }
         if scaled_rect(Rect::new(8, 3, 118, 23), width, height).contains(event.x, event.y) {
             self.launcher_open = true;
             self.launcher_phase_ms = 0;
             self.control_center_open = false;
             return true;
         }
-        if scaled_rect(Rect::new(500, 3, 40, 23), width, height).contains(event.x, event.y) {
-            self.notifications.toggle();
-            self.control_center_open = false;
-            self.launcher_open = false;
-            return true;
-        }
-        if self.notifications.is_open() {
-            if scaled_rect(Rect::new(224, 344, 192, 30), width, height).contains(event.x, event.y) {
-                self.notifications.dismiss_all();
-                return true;
-            }
-            self.notifications.close();
-            return true;
-        }
         if scaled_rect(Rect::new(548, 3, 84, 23), width, height).contains(event.x, event.y) {
             self.control_center_open = true;
             self.launcher_open = false;
-            self.notifications.close();
             return true;
         }
         self.resizing = None;
@@ -667,8 +681,8 @@ impl Desktop {
         if delta_ms == 0 { return false; }
         let mut changed = self.identity.advance(delta_ms);
         changed |= self.spatial.advance(delta_ms);
-        changed |= self.notifications.advance(delta_ms);
         changed |= self.living_wallpaper.advance(delta_ms);
+        changed |= self.notifications.advance(delta_ms);
         if self.launcher_open {
             self.launcher_progress_ms = self.launcher_progress_ms.saturating_add(delta_ms).min(260);
             self.launcher_phase_ms = self.launcher_phase_ms.wrapping_add(delta_ms) % 1_600;
@@ -797,6 +811,12 @@ impl Desktop {
         let brand_size = scale_x(18, width).max(12);
         super::branding::draw_butterfly(fb, scale_x(12, width), scale_y(5, height), brand_size);
         text_scaled(fb, 34, 10, "PARAGON OS", text, 1);
+        fill_scaled(fb, Rect::new(132, 3, 48, 23), panel_light);
+        text_scaled(fb, 140, 10, "ALERT", text, 1);
+        let unread = self.notifications.unread_count();
+        if unread > 0 {
+            fill_scaled(fb, Rect::new(169, 6, 7, 7), accent);
+        }
 
         // Launcher rail and app shortcuts.
         fill_scaled(fb, Rect::new(16, 48, 136, 342), panel);
@@ -824,12 +844,6 @@ impl Desktop {
             fill_scaled(fb, Rect::new(x, 3, 42, 23), if selected { accent } else { panel_light });
             let label = match id { 0 => "HOME", 1 => "MAKE", _ => "GO" };
             text_scaled(fb, x + 7, 10, label, if selected { Color::WHITE } else { text }, 1);
-        }
-        fill_scaled(fb, Rect::new(500, 3, 40, 23), panel_light);
-        text_scaled(fb, 510, 10, "BELL", text, 1);
-        let unread = self.notifications.unread_count();
-        if unread > 0 {
-            fb.fill_round_rect(scale_x(532, width), scale_y(4, height), scale_x(10, width).max(5), scale_y(10, height).max(5), scale_x(5, width).max(2), Color { red: 255, green: 104, blue: 133 });
         }
         fill_scaled(fb, Rect::new(548, 3, 84, 23), panel_light);
         if self.hovered == Some(HoverTarget::SystemButton) { fill_scaled(fb, Rect::new(548, 3, 84, 23), accent); }
@@ -950,38 +964,53 @@ impl Desktop {
             text_scaled(fb, 218, 290, self.identity.mode().name(), text, 1);
             text_scaled(fb, 204, 342, "F7 / ESC TO CLOSE", muted, 1);
         }
+
+        // Notification surfaces are layered above applications, like the
+        // Intelligence Feed in the Vision X prototype.
         if self.notifications.is_open() {
-            fill_scaled(fb, Rect::new(0, 30, DESIGN_WIDTH, 450), Color { red: 5, green: 9, blue: 20 });
-            fill_scaled(fb, Rect::new(164, 64, 312, 354), panel);
-            fill_scaled(fb, Rect::new(164, 64, 312, 4), accent);
-            text_scaled(fb, 190, 88, "NOTIFICATION GARDEN", text, 2);
-            text_scaled(fb, 190, 110, "LITTLE MOMENTS FROM YOUR SYSTEM", muted, 1);
-            if self.notifications.is_empty() {
-                text_scaled(fb, 224, 220, "ALL QUIET. ENJOY THE SPACE.", muted, 1);
-            } else {
-                for offset in 0..self.notifications.len().min(4) {
-                    if let Some(item) = self.notifications.get_newest(offset) {
-                        let y = 136 + offset * 48;
-                        fill_scaled(fb, Rect::new(188, y, 264, 40), panel_light);
-                        if item.unread { fill_scaled(fb, Rect::new(188, y, 3, 40), accent); }
-                        text_scaled(fb, 200, y + 6, item.title, text, 1);
-                        text_scaled(fb, 200, y + 21, item.message, muted, 1);
-                        text_scaled(fb, 414, y + 6, item.timestamp, muted, 1);
-                    }
+            super::ui::Panel::draw(fb, scale_x(370, width), scale_y(38, height),
+                scale_x(262, width), scale_y(390, height), super::ui::PanelStyle {
+                    fill: Color { red: 15, green: 25, blue: 43 },
+                    border: Color { red: 76, green: 112, blue: 151 }, accent,
+                    radius: scale_x(13, width).max(5), border_width: 1,
+                });
+            text_scaled(fb, 386, 54, "INTELLIGENCE FEED", text, 1);
+            text_scaled(fb, 591, 54, "CLOSE", muted, 1);
+            fill_scaled(fb, Rect::new(386, 76, 230, 1), panel_light);
+            fill_scaled(fb, Rect::new(386, 88, 112, 28), panel_light);
+            fill_scaled(fb, Rect::new(510, 88, 108, 28), panel_light);
+            text_scaled(fb, 394, 98, if self.notifications.do_not_disturb() { "DND: ON" } else { "DND: OFF" }, text, 1);
+            text_scaled(fb, 526, 98, "CLEAR ALL", text, 1);
+            let shown = self.notifications.len().min(5);
+            if shown == 0 { text_scaled(fb, 392, 150, "YOUR SPACE IS QUIET", muted, 1); }
+            for index in 0..shown {
+                if let Some(item) = self.notifications.get(index) {
+                    let y = 130 + index * 52;
+                    fill_scaled(fb, Rect::new(386, y, 230, 46), panel_light);
+                    fill_scaled(fb, Rect::new(386, y, 3, 46), match item.priority {
+                        super::notifications::Priority::Low => muted,
+                        super::notifications::Priority::Normal => accent,
+                        super::notifications::Priority::High => Color { red: 242, green: 174, blue: 82 },
+                        super::notifications::Priority::Critical => Color { red: 238, green: 91, blue: 112 },
+                    });
+                    text_scaled(fb, 396, y + 6, item.title, text, 1);
+                    text_scaled(fb, 396, y + 22, item.detail, muted, 1);
+                    text_scaled(fb, 598, y + 16, "X", text, 1);
                 }
             }
-            fill_scaled(fb, Rect::new(224, 344, 192, 30), panel_light);
-            text_scaled(fb, 258, 355, "CLEAR ALL", accent, 1);
-            text_scaled(fb, 250, 394, "F9 / ESC TO RETURN", muted, 1);
-        } else if self.notifications.toast_visible() {
-            if let Some(item) = self.notifications.toast() {
-                let remaining = self.notifications.toast_ms() as usize;
-                let lift = if remaining > 3_300 { (3_600 - remaining) / 30 } else if remaining < 300 { remaining / 30 } else { 10 };
-                let y = 38usize.saturating_sub(lift.min(10));
-                fill_scaled(fb, Rect::new(382, y, 246, 52), panel);
-                fill_scaled(fb, Rect::new(382, y, 4, 52), accent);
-                text_scaled(fb, 396, y + 8, item.title, text, 1);
-                text_scaled(fb, 396, y + 25, item.message, muted, 1);
+            text_scaled(fb, 390, 402, "F9 FEED  F10 QUIET MODE", muted, 1);
+        } else if let Some(progress) = self.notifications.toast_progress_ms() {
+            let slide = if progress < 220 { 220 - progress } else if progress > 3_350 { (progress - 3_350) * 220 / 250 } else { 0 };
+            let x = 632usize.saturating_add(slide as usize);
+            super::ui::Panel::draw(fb, scale_x(x.saturating_sub(264), width), scale_y(40, height),
+                scale_x(264, width), scale_y(64, height), super::ui::PanelStyle {
+                    fill: Color { red: 17, green: 30, blue: 51 },
+                    border: Color { red: 76, green: 112, blue: 151 }, accent,
+                    radius: scale_x(12, width).max(5), border_width: 1,
+                });
+            if let Some(item) = self.notifications.toast_notification() {
+                text_scaled(fb, x.saturating_sub(250), 52, item.title, text, 1);
+                text_scaled(fb, x.saturating_sub(250), 72, item.detail, muted, 1);
             }
         }
         true
@@ -1137,6 +1166,44 @@ fn draw_app_tile(fb: &mut Framebuffer<'_>, rect: Rect, label: &str, icon: Color,
     super::ui::AppCard::draw(
         fb, tile.x, tile.y, tile.width, tile.height, icon, label, text, false,
     );
+}
+
+/// Exercise the desktop-facing notification controls and delivery policy.
+pub fn notification_interaction_self_test() -> bool {
+    let mut desktop = Desktop::new();
+    let first = desktop.notify(
+        "TEST", "Notification test", "Verify the native notification feed.",
+        super::notifications::Priority::Normal,
+    );
+    if first == 0 || desktop.notification_count() != 1
+        || desktop.unread_notification_count() != 1 { return false; }
+
+    // F9 opens the feed and marks its current entries as read.
+    if !desktop.handle_key(67, true) || !desktop.notifications.is_open()
+        || desktop.unread_notification_count() != 0 { return false; }
+    if !desktop.handle_key(1, true) || desktop.notifications.is_open() { return false; }
+
+    // F10 enables quiet mode: ordinary notices remain stored but do not toast.
+    if !desktop.handle_key(68, true) || !desktop.notifications.do_not_disturb() { return false; }
+    desktop.notify(
+        "TEST", "Quiet notification", "Stored without interrupting the user.",
+        super::notifications::Priority::Normal,
+    );
+    if desktop.notifications.toast_progress_ms().is_some() { return false; }
+
+    // Critical notices are still delivered while quiet mode is active.
+    desktop.notify(
+        "SYSTEM", "Critical notification", "Urgent system attention required.",
+        super::notifications::Priority::Critical,
+    );
+    if desktop.notifications.toast_progress_ms().is_none()
+        || desktop.notifications.toast_notification().map(|item| item.title)
+            != Some("Critical notification") { return false; }
+
+    desktop.handle_key(67, true);
+    if !desktop.notifications.is_open() { return false; }
+    desktop.notifications.clear();
+    desktop.notification_count() == 0 && desktop.unread_notification_count() == 0
 }
 
 /// Verify hover state transitions and wheel routing without touching hardware.
