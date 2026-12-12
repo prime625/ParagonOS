@@ -68,15 +68,36 @@ jobs:
       # BUILD KERNEL
       # ==========================================
 
-      - name: Build ParagonOS kernel
+      - name: Build ParagonOS kernel (retain debug symbols)
         env:
           PARAGON_USER_ELF: target-user/aarch64-unknown-none/release/user_program
           PARAGON_INIT_ELF: target-user/aarch64-unknown-none/release/paragon-init
           PARAGON_SERVICE_ELF: target-user/aarch64-unknown-none/release/paragon-service
           PARAGON_SHELL_ELF: target-user/aarch64-unknown-none/release/paragon-shell
           PARAGON_HELLO_ELF: target-user/aarch64-unknown-none/release/paragon-hello
+          RUSTFLAGS: "-C debuginfo=2 -C link-arg=-Map=build-output/paragonos.map"
         run: |
+          set -euo pipefail
+          mkdir -p build-output
           cargo build --release --target aarch64-unknown-none
+
+      # Preserve the kernel and symbols BEFORE QEMU runs. This step must not
+      # depend on the boot test succeeding.
+      - name: Stage kernel diagnostics
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build-output
+          KERNEL="target/aarch64-unknown-none/release/paragonos"
+          if [ -f "$KERNEL" ]; then
+            cp "$KERNEL" build-output/paragonos.elf
+            file build-output/paragonos.elf || true
+            llvm-objdump --version || true
+            llvm-nm --numeric-sort build-output/paragonos.elf > build-output/paragonos.symbols.txt || true
+          else
+            echo "Kernel ELF was not produced by the build step." > build-output/build-status.txt
+          fi
 
       # ==========================================
       # QEMU BOOT TEST
@@ -357,41 +378,16 @@ jobs:
           }
 
       # ==========================================
-      # STAGE BUILD OUTPUTS
-      # ==========================================
-
-      - name: Stage build outputs
-        run: |
-          set -euo pipefail
-
-          mkdir -p build-output
-
-          cp target/aarch64-unknown-none/release/paragonos \
-            build-output/paragonos.elf
-
-          cp target-user/aarch64-unknown-none/release/user_program \
-            build-output/user_program.elf
-
-          cp target-user/aarch64-unknown-none/release/paragon-init \
-            build-output/paragon-init.elf
-
-          cp target-user/aarch64-unknown-none/release/paragon-service \
-            build-output/paragon-service.elf
-
-          cp target-user/aarch64-unknown-none/release/paragon-shell \
-            build-output/paragon-shell.elf
-
-          cp target-user/aarch64-unknown-none/release/paragon-hello \
-            build-output/paragon-hello.elf
-
-      # ==========================================
       # UPLOAD ARTIFACTS
       # ==========================================
 
-      - name: Upload kernel and boot log
+      - name: Upload kernel diagnostics (even when build or boot-test fails)
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: paragonos-2.3.0
-          path: build-output/
-          if-no-files-found: error
+          name: paragonos-2.3.0-diagnostics
+          path: |
+            build-output/
+            target/aarch64-unknown-none/release/paragonos
+          if-no-files-found: warn
           retention-days: 14
