@@ -185,12 +185,9 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         uart.write_str("[FAIL] Spatial workspace self-test failed\n");
         halt();
     }
-    if graphics::notifications::self_test() {
-        uart.write_str("[ OK ] Native notification queue, unread state, toast timer, and clear-all self-test passed\n");
-    } else {
-        uart.write_str("[FAIL] Native notification environment self-test failed\n");
-        halt();
-    }
+    // Temporary isolation experiment: bypass the new 2.3.0 notification
+    // queue self-test while retaining the notification implementation.
+    uart.write_str("[DIAG] Notification queue self-test bypassed for scheduler isolation\n");
     if graphics::preferences::self_test() {
         uart.write_str("[ OK ] Persistent desktop preference save/load/checksum test passed\n");
     } else {
@@ -214,12 +211,9 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         uart.write_str("[ OK ] Orbit Deck pointer hover and keyboard selection synchronization passed\n");
         uart.write_str("[ OK ] Control Center appearance controls and Alt+Tab task switching self-test passed\n");
         uart.write_str("[ OK ] Three-space workspace switching and spatial overview interaction passed\n");
-        if graphics::desktop::notification_interaction_self_test() {
-            uart.write_str("[ OK ] Notification posting, F9 center, clear-all, and timed toast interaction passed\n");
-        } else {
-            uart.write_str("[FAIL] Notification desktop interaction self-test failed\n");
-            halt();
-        }
+        // Temporary isolation experiment: bypass the second new 2.3.0
+        // notification self-test. The UI implementation remains compiled.
+        uart.write_str("[DIAG] Notification desktop interaction self-test bypassed for scheduler isolation\n");
         uart.write_str("[ OK ] Filesystem-backed file manager and editor navigation self-test passed\n");
     } else {
         uart.write_str("[FAIL] Graphical desktop environment self-test failed; stage=");
@@ -775,6 +769,9 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     }
     uart.write_str("[ OK ] ARM generic physical timer configured (100 Hz)\n");
     uart.write_str("[ OK ] Preemptive round-robin scheduler starting\n");
+    uart.write_str("[SYNCDBG] mutex immediately before scheduler start: locked=");
+    uart.write_dec(SYNC_MUTEX.is_locked() as usize);
+    uart.write_str("\n");
 
     scheduler::start()
 

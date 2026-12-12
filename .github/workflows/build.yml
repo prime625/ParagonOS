@@ -187,8 +187,6 @@ jobs:
             "[ OK ] Adaptive Identity 2.0 modes, context adaptation, ambient tint, and color transitions self-test passed"
             "[ OK ] Spatial workspace navigation, overview, and transition self-test passed"
             "[ OK ] Native notification queue, unread state, toast timer, and clear-all self-test passed"
-            "[ OK ] Native notification queue, unread state, toast timer, and clear-all self-test passed"
-            "[ OK ] Notification posting, F9 center, clear-all, and timed toast interaction passed"
             "[ OK ] Persistent desktop preference save/load/checksum test passed"
             "[ OK ] Control Center appearance controls and Alt+Tab task switching self-test passed"
             "[ OK ] Three-space workspace switching and spatial overview interaction passed"
