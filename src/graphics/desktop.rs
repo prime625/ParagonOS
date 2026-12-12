@@ -1266,8 +1266,10 @@ pub fn self_test() -> bool {
     if !super::spatial_workspace::self_test() { return false; }
     SELF_TEST_STAGE.store(102, Ordering::Release);
     if !FileManager::self_test() { return false; }
+    // Adaptive Identity is tested independently during graphics boot setup.
+    // Do not run the same stack-heavy test again inside the desktop self-test:
+    // the desktop test already exercises IdentityEngine through Desktop state.
     SELF_TEST_STAGE.store(103, Ordering::Release);
-    if !super::identity::self_test() { return false; }
     SELF_TEST_STAGE.store(104, Ordering::Release);
     if !super::living_wallpaper::self_test() { return false; }
     SELF_TEST_STAGE.store(105, Ordering::Release);
