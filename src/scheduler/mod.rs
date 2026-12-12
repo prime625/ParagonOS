@@ -528,18 +528,37 @@ pub fn create_user_task_with_arg(
             None
         } else {
             let tasks = addr_of_mut!(TASKS) as *mut TaskControlBlock;
-            uart.write_str("[ TASK-DBG ] user slots 3..7 states:");
+            // Inspect the discriminant as a raw byte before constructing or
+            // matching TaskState. Reading an invalid Rust enum discriminant is
+            // undefined behavior, so diagnostics must not load it as an enum.
+            let mut states_valid = true;
+            uart.write_str("[ TASK-DBG ] user slots 3..7 raw states:");
             for index in INITIAL_TASK_COUNT..MAX_TASKS {
-                let state = (*tasks.add(index)).state;
-                uart.write_str(match state {
-                    TaskState::Ready => " READY",
-                    TaskState::Running => " RUNNING",
-                    TaskState::Blocked => " BLOCKED",
-                    TaskState::Exited => " EXITED",
-                    TaskState::Unused => " UNUSED",
+                let task = tasks.add(index);
+                let raw_state = core::ptr::addr_of!((*task).state)
+                    .cast::<u8>()
+                    .read_volatile();
+                uart.write_str(" [");
+                uart.write_dec(index);
+                uart.write_str("]=");
+                uart.write_hex(raw_state as u64);
+                uart.write_str(match raw_state {
+                    0 => " READY",
+                    1 => " RUNNING",
+                    2 => " BLOCKED",
+                    3 => " EXITED",
+                    4 => " UNUSED",
+                    _ => {
+                        states_valid = false;
+                        " INVALID",
+                    }
                 });
             }
             uart.write_str("\n");
+            if !states_valid {
+                uart.write_str("[ TASK-DBG ] invalid task-state byte detected; refusing enum access\n");
+                None
+            } else {
             let mut slot = None;
             let mut reused_exited = false;
             // User processes must never recycle the three boot-time kernel
@@ -580,6 +599,7 @@ pub fn create_user_task_with_arg(
             }
             if slot.is_none() { uart.write_str("[ TASK-DBG ] no reusable user task slot found\n"); }
             slot
+            }
         }
     };
     restore_daif(daif);
