@@ -8,6 +8,7 @@
 use core::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
 
 use crate::scheduler::{self, MAX_TASKS};
+use crate::drivers::uart::Uart;
 
 const NO_OWNER: usize = usize::MAX;
 
@@ -111,12 +112,52 @@ impl Mutex {
         if task_id >= MAX_TASKS {
             return Err(SyncError::NotTaskContext);
         }
+
+        // Temporary ownership trace for the 2.3.0 scheduler regression.
+        // UART output is deliberately performed without allocation or locks.
+        let uart = Uart;
+        let address = self as *const Self as usize;
+        let owner_before = self.owner.load(Ordering::Acquire);
+        uart.write_str("[MUTEXDBG] try mutex=");
+        uart.write_hex(address as u64);
+        uart.write_str(" task=");
+        uart.write_dec(task_id);
+        uart.write_str(" owner_before=");
+        if owner_before == NO_OWNER { uart.write_str("NONE"); }
+        else { uart.write_dec(owner_before); }
+        uart.write_str("\n");
+
         match self.owner.compare_exchange(
             NO_OWNER, task_id, Ordering::Acquire, Ordering::Relaxed,
         ) {
-            Ok(_) => Ok(true),
-            Err(owner) if owner == task_id => Err(SyncError::RecursiveLock),
-            Err(_) => Ok(false),
+            Ok(_) => {
+                uart.write_str("[MUTEXDBG] acquired mutex=");
+                uart.write_hex(address as u64);
+                uart.write_str(" owner=");
+                uart.write_dec(task_id);
+                uart.write_str("\n");
+                Ok(true)
+            }
+            Err(owner) if owner == task_id => {
+                uart.write_str("[MUTEXDBG] RECURSIVE mutex=");
+                uart.write_hex(address as u64);
+                uart.write_str(" task=");
+                uart.write_dec(task_id);
+                uart.write_str(" owner=");
+                uart.write_dec(owner);
+                uart.write_str("\n");
+                Err(SyncError::RecursiveLock)
+            }
+            Err(owner) => {
+                uart.write_str("[MUTEXDBG] busy mutex=");
+                uart.write_hex(address as u64);
+                uart.write_str(" task=");
+                uart.write_dec(task_id);
+                uart.write_str(" owner=");
+                uart.write_dec(owner);
+                uart.write_str("\n");
+                Ok(false)
+            }
         }
     }
 
@@ -142,9 +183,31 @@ impl Mutex {
         if task_id >= MAX_TASKS {
             return Err(SyncError::NotTaskContext);
         }
+        let address = self as *const Self as usize;
+        let owner_before = self.owner.load(Ordering::Acquire);
+        let uart = Uart;
+        uart.write_str("[MUTEXDBG] unlock mutex=");
+        uart.write_hex(address as u64);
+        uart.write_str(" task=");
+        uart.write_dec(task_id);
+        uart.write_str(" owner_before=");
+        if owner_before == NO_OWNER { uart.write_str("NONE"); }
+        else { uart.write_dec(owner_before); }
+        uart.write_str("\n");
+
         self.owner.compare_exchange(
             task_id, NO_OWNER, Ordering::Release, Ordering::Relaxed,
-        ).map_err(|_| SyncError::NotOwner)?;
+        ).map_err(|owner| {
+            uart.write_str("[MUTEXDBG] UNLOCK_REJECTED owner=");
+            uart.write_dec(owner);
+            uart.write_str(" task=");
+            uart.write_dec(task_id);
+            uart.write_str("\n");
+            SyncError::NotOwner
+        })?;
+        uart.write_str("[MUTEXDBG] released mutex=");
+        uart.write_hex(address as u64);
+        uart.write_str("\n");
         self.waiters.wake_one();
         Ok(())
     }
