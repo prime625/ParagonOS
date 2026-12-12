@@ -129,6 +129,7 @@ pub struct Desktop {
     living_wallpaper: LivingWallpaper,
     hovered: Option<HoverTarget>,
     spatial: super::spatial_workspace::SpatialWorkspace,
+    notifications: super::notifications::NotificationCenter,
 }
 
 impl Desktop {
@@ -170,6 +171,7 @@ impl Desktop {
             living_wallpaper: LivingWallpaper::new(),
             hovered: None,
             spatial: super::spatial_workspace::SpatialWorkspace::new(),
+            notifications: super::notifications::NotificationCenter::new(),
         }
     }
 
@@ -210,6 +212,11 @@ impl Desktop {
     pub fn wallpaper_effects(&self) -> super::living_wallpaper::WallpaperEffects {
         self.living_wallpaper.effects()
     }
+
+    /// Queue a native notification from a kernel or desktop subsystem.
+    pub fn notify(&mut self, title: &'static str, message: &'static str, timestamp: &'static str) {
+        self.notifications.push(title, message, timestamp);
+    }
     fn cycle_identity(&mut self) { self.identity.cycle_mode(); let _ = self.save_preferences(); }
 
     fn focus_next_window(&mut self) -> bool {
@@ -239,6 +246,10 @@ impl Desktop {
                 106 => return self.switch_workspace_next(),
                 _ => {}
             }
+        }
+        if code == 67 { self.notifications.toggle(); return true; }
+        if self.notifications.is_open() {
+            return match code { 1 | 67 => { self.notifications.close(); true }, 62 => { self.notifications.dismiss_all(); true }, _ => false };
         }
         if code == 66 { self.spatial.toggle_overview(); return true; }
         if self.spatial.overview_open() {
@@ -392,9 +403,24 @@ impl Desktop {
             self.control_center_open = false;
             return true;
         }
+        if scaled_rect(Rect::new(500, 3, 40, 23), width, height).contains(event.x, event.y) {
+            self.notifications.toggle();
+            self.control_center_open = false;
+            self.launcher_open = false;
+            return true;
+        }
+        if self.notifications.is_open() {
+            if scaled_rect(Rect::new(224, 344, 192, 30), width, height).contains(event.x, event.y) {
+                self.notifications.dismiss_all();
+                return true;
+            }
+            self.notifications.close();
+            return true;
+        }
         if scaled_rect(Rect::new(548, 3, 84, 23), width, height).contains(event.x, event.y) {
             self.control_center_open = true;
             self.launcher_open = false;
+            self.notifications.close();
             return true;
         }
         self.resizing = None;
@@ -641,6 +667,7 @@ impl Desktop {
         if delta_ms == 0 { return false; }
         let mut changed = self.identity.advance(delta_ms);
         changed |= self.spatial.advance(delta_ms);
+        changed |= self.notifications.advance(delta_ms);
         changed |= self.living_wallpaper.advance(delta_ms);
         if self.launcher_open {
             self.launcher_progress_ms = self.launcher_progress_ms.saturating_add(delta_ms).min(260);
@@ -798,6 +825,12 @@ impl Desktop {
             let label = match id { 0 => "HOME", 1 => "MAKE", _ => "GO" };
             text_scaled(fb, x + 7, 10, label, if selected { Color::WHITE } else { text }, 1);
         }
+        fill_scaled(fb, Rect::new(500, 3, 40, 23), panel_light);
+        text_scaled(fb, 510, 10, "BELL", text, 1);
+        let unread = self.notifications.unread_count();
+        if unread > 0 {
+            fb.fill_round_rect(scale_x(532, width), scale_y(4, height), scale_x(10, width).max(5), scale_y(10, height).max(5), scale_x(5, width).max(2), Color { red: 255, green: 104, blue: 133 });
+        }
         fill_scaled(fb, Rect::new(548, 3, 84, 23), panel_light);
         if self.hovered == Some(HoverTarget::SystemButton) { fill_scaled(fb, Rect::new(548, 3, 84, 23), accent); }
         text_scaled(fb, 562, 10, "CONTROL", text, 1);
@@ -916,6 +949,40 @@ impl Desktop {
             text_scaled(fb, 218, 274, "IDENTITY", muted, 1);
             text_scaled(fb, 218, 290, self.identity.mode().name(), text, 1);
             text_scaled(fb, 204, 342, "F7 / ESC TO CLOSE", muted, 1);
+        }
+        if self.notifications.is_open() {
+            fill_scaled(fb, Rect::new(0, 30, DESIGN_WIDTH, 450), Color { red: 5, green: 9, blue: 20 });
+            fill_scaled(fb, Rect::new(164, 64, 312, 354), panel);
+            fill_scaled(fb, Rect::new(164, 64, 312, 4), accent);
+            text_scaled(fb, 190, 88, "NOTIFICATION GARDEN", text, 2);
+            text_scaled(fb, 190, 110, "LITTLE MOMENTS FROM YOUR SYSTEM", muted, 1);
+            if self.notifications.is_empty() {
+                text_scaled(fb, 224, 220, "ALL QUIET. ENJOY THE SPACE.", muted, 1);
+            } else {
+                for offset in 0..self.notifications.len().min(4) {
+                    if let Some(item) = self.notifications.get_newest(offset) {
+                        let y = 136 + offset * 48;
+                        fill_scaled(fb, Rect::new(188, y, 264, 40), panel_light);
+                        if item.unread { fill_scaled(fb, Rect::new(188, y, 3, 40), accent); }
+                        text_scaled(fb, 200, y + 6, item.title, text, 1);
+                        text_scaled(fb, 200, y + 21, item.message, muted, 1);
+                        text_scaled(fb, 414, y + 6, item.timestamp, muted, 1);
+                    }
+                }
+            }
+            fill_scaled(fb, Rect::new(224, 344, 192, 30), panel_light);
+            text_scaled(fb, 258, 355, "CLEAR ALL", accent, 1);
+            text_scaled(fb, 250, 394, "F9 / ESC TO RETURN", muted, 1);
+        } else if self.notifications.toast_visible() {
+            if let Some(item) = self.notifications.toast() {
+                let remaining = self.notifications.toast_ms() as usize;
+                let lift = if remaining > 3_300 { (3_600 - remaining) / 30 } else if remaining < 300 { remaining / 30 } else { 10 };
+                let y = 38usize.saturating_sub(lift.min(10));
+                fill_scaled(fb, Rect::new(382, y, 246, 52), panel);
+                fill_scaled(fb, Rect::new(382, y, 4, 52), accent);
+                text_scaled(fb, 396, y + 8, item.title, text, 1);
+                text_scaled(fb, 396, y + 25, item.message, muted, 1);
+            }
         }
         true
     }
