@@ -1131,15 +1131,42 @@ extern "C" fn scheduler_monitor() -> ! {
 
         if ticks >= last_gate_report + 10 {
             last_gate_report = ticks;
-            uart.write_str("[SYNCDBG] gates ticks="); uart.write_dec(ticks as usize);
-            uart.write_str(" baseline="); uart.write_dec(SCHEDULER_BASELINE_PASSED.load(core::sync::atomic::Ordering::Acquire) as usize);
-            uart.write_str(" lifecycle="); uart.write_dec(TASK_LIFECYCLE_PASSED.load(core::sync::atomic::Ordering::Acquire) as usize);
+            // Report every predicate in the final boot gate. This makes a
+            // missing desktop-start marker actionable instead of ambiguous.
+            let gate_baseline = SCHEDULER_BASELINE_PASSED.load(core::sync::atomic::Ordering::Acquire);
+            let gate_lifecycle = TASK_LIFECYCLE_PASSED.load(core::sync::atomic::Ordering::Acquire);
+            let gate_ipc = IPC_TEST_PASSED.load(core::sync::atomic::Ordering::Acquire);
+            let gate_semaphore = SYNC_SEMAPHORE_PASSED.load(core::sync::atomic::Ordering::Acquire);
+            let gate_recursive = SYNC_RECURSIVE_GUARD_PASSED.load(core::sync::atomic::Ordering::Acquire);
+            let gate_sem_bounds = SYNC_SEMAPHORE_BOUNDS_PASSED.load(core::sync::atomic::Ordering::Acquire);
+            let gate_binding = SCHEDULED_PROCESS_BINDING_PASSED.load(core::sync::atomic::Ordering::Acquire);
+            let gate_root_a = SCHEDULED_ROOT_A_OBSERVED.load(core::sync::atomic::Ordering::Acquire);
+            let gate_root_b = SCHEDULED_ROOT_B_OBSERVED.load(core::sync::atomic::Ordering::Acquire);
+            let gate_init = syscall::init_process_completed();
+            let gate_service_reaped = syscall::service_process_reaped();
+            let gate_service_status = syscall::service_process_status() == 0;
+            uart.write_str("[BOOT-GATES] ticks="); uart.write_dec(ticks as usize);
+            uart.write_str(" baseline="); uart.write_dec(gate_baseline as usize);
+            uart.write_str(" lifecycle="); uart.write_dec(gate_lifecycle as usize);
+            uart.write_str(" dynamic_exit="); uart.write_dec(dynamic_task_exited as usize);
+            uart.write_str(" reuse="); uart.write_dec(reuse_passed as usize);
+            uart.write_str(" ipc="); uart.write_dec(gate_ipc as usize);
+            uart.write_str(" semaphore="); uart.write_dec(gate_semaphore as usize);
+            uart.write_str(" recursive_mutex="); uart.write_dec(gate_recursive as usize);
+            uart.write_str(" semaphore_bounds="); uart.write_dec(gate_sem_bounds as usize);
+            uart.write_str(" process_binding="); uart.write_dec(gate_binding as usize);
+            uart.write_str(" root_a="); uart.write_dec(gate_root_a as usize);
+            uart.write_str(" root_b="); uart.write_dec(gate_root_b as usize);
+            uart.write_str(" user_exit_status_preempt="); uart.write_dec(scheduled_user_passed as usize);
+            uart.write_str(" second_user="); uart.write_dec(second_user_passed as usize);
+            uart.write_str(" spawned_child="); uart.write_dec(spawned_child_passed as usize);
+            uart.write_str(" init="); uart.write_dec(gate_init as usize);
+            uart.write_str(" service_reaped="); uart.write_dec(gate_service_reaped as usize);
+            uart.write_str(" service_status_zero="); uart.write_dec(gate_service_status as usize);
             uart.write_str(" dyn_id="); uart.write_dec(dynamic_id);
             uart.write_str(" dyn_state="); uart.write_dec(match scheduler::task_state(dynamic_id) { Some(scheduler::TaskState::Ready) => 0, Some(scheduler::TaskState::Running) => 1, Some(scheduler::TaskState::Blocked) => 2, Some(scheduler::TaskState::Exited) => 3, _ => 4 });
             uart.write_str(" dyn_runs="); uart.write_dec(DYNAMIC_TASK_RUNS.load(core::sync::atomic::Ordering::Acquire));
-            uart.write_str(" reuse="); uart.write_dec(reuse_passed as usize);
-            uart.write_str(" task0_latched="); uart.write_dec(TASK0_QUANTA_AT_EXIT.load(core::sync::atomic::Ordering::Acquire) as usize);
-            uart.write_str(" ticks(A/B/M)="); uart.write_dec(task0_ticks as usize); uart.write_str("/"); uart.write_dec(task1_ticks as usize); uart.write_str("/"); uart.write_dec(task2_ticks as usize);
+            uart.write_str(" task_quanta(A/B/M)="); uart.write_dec(task0_ticks as usize); uart.write_str("/"); uart.write_dec(task1_ticks as usize); uart.write_str("/"); uart.write_dec(task2_ticks as usize);
             uart.write_str("\n");
         }
 
