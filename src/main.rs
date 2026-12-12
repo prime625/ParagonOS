@@ -97,20 +97,20 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
     };
     trace_sync_mutex_owner("before_filesystem_init");
     if fs::init().is_err() {
-        uart.write_str("[FAIL] Persistent VFS mount/format failed\\n");
+        uart.write_str("[FAIL] Persistent VFS mount/format failed\n");
         halt();
     }
     trace_sync_mutex_owner("after_filesystem_init");
-    uart.write_str("[ OK ] Persistent VFS mounted from virtio-blk0\\n");
+    uart.write_str("[ OK ] Persistent VFS mounted from virtio-blk0\n");
     trace_sync_mutex_owner("before_filesystem_self_test");
     if fs::self_test() {
-        uart.write_str("[ OK ] Persistent VFS create/read/write/remove test passed\\n");
+        uart.write_str("[ OK ] Persistent VFS create/read/write/remove test passed\n");
     } else {
-        uart.write_str("[FAIL] Persistent VFS self-test failed\\n");
+        uart.write_str("[FAIL] Persistent VFS self-test failed\n");
         halt();
     }
     if fs::reboot_marker_present() {
-        uart.write_str("[ OK ] Persistent VFS file survived reboot\\n");
+        uart.write_str("[ OK ] Persistent VFS file survived reboot\n");
     }
     trace_sync_mutex_owner("before_file_manager_fs_test");
     if graphics::file_manager::FileManager::filesystem_self_test() {
@@ -211,9 +211,13 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         uart.write_str("[FAIL] Spatial workspace self-test failed\n");
         halt();
     }
-    // Temporary isolation experiment: bypass the new 2.3.0 notification
-    // queue self-test while retaining the notification implementation.
-    uart.write_str("[DIAG] Notification queue self-test bypassed for scheduler isolation\n");
+    trace_sync_mutex_owner("before_notification_queue_self_test");
+    if graphics::notifications::self_test() {
+        uart.write_str("[ OK ] Native notification queue, unread state, toast timer, and clear-all self-test passed\n");
+    } else {
+        uart.write_str("[FAIL] Native notification queue self-test failed\n");
+        halt();
+    }
     trace_sync_mutex_owner("before_preferences_self_test");
     if graphics::preferences::self_test() {
         uart.write_str("[ OK ] Persistent desktop preference save/load/checksum test passed\n");
@@ -249,9 +253,12 @@ pub extern "C" fn kernel_main(fdt_address: usize) -> ! {
         uart.write_str("[ OK ] Orbit Deck pointer hover and keyboard selection synchronization passed\n");
         uart.write_str("[ OK ] Control Center appearance controls and Alt+Tab task switching self-test passed\n");
         uart.write_str("[ OK ] Three-space workspace switching and spatial overview interaction passed\n");
-        // Temporary isolation experiment: bypass the second new 2.3.0
-        // notification self-test. The UI implementation remains compiled.
-        uart.write_str("[DIAG] Notification desktop interaction self-test bypassed for scheduler isolation\n");
+        if graphics::desktop::notification_interaction_self_test() {
+            uart.write_str("[ OK ] Desktop notification panel, DND, critical delivery, and clear-all interaction self-test passed\n");
+        } else {
+            uart.write_str("[FAIL] Desktop notification interaction self-test failed\n");
+            halt();
+        }
         uart.write_str("[ OK ] Filesystem-backed file manager and editor navigation self-test passed\n");
     } else {
         uart.write_str("[FAIL] Graphical desktop environment self-test failed; stage=");
